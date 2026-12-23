@@ -1,0 +1,65 @@
+# ---------------------------------------------------------------------------
+# Build / packaging intermediates (final artifacts are committed on purpose)
+# ---------------------------------------------------------------------------
+build/
+firmware/build/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/managed_components/
+firmware/dependencies.lock
+# old one-dir build (superseded by the single-file EXE)
+dist/BOX3Console/
+dist/BOX3Console.zip
+dist/*.zip
+
+# ---------------------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# ---------------------------------------------------------------------------
+# Front-end dependencies
+# ---------------------------------------------------------------------------
+pc/gui/node_modules/
+pc/gui/.vite/
+pc/gui/release/
+
+# ---------------------------------------------------------------------------
+# Runtime data / privacy (never commit local voice recordings, browser
+# profiles, cached uploads or personal chat screenshots)
+# ---------------------------------------------------------------------------
+pc/.cache/
+pc/recordings/
+# runtime config / auto-fetched holiday calendar (source-run mode)
+pc/screen_schedule.json
+pc/holiday_cn_cache.json
+pc/update_config.json
+pc/update/
+pc/firmware/
+*.log
+backup/
+
+# ---------------------------------------------------------------------------
+# SolidWorks: runtime template copy and crash leftovers (the vendor template is
+# copied from the local installation by cad/swlib.py, not redistributed)
+# ---------------------------------------------------------------------------
+cad/.tmp/
+cad/test_template.prtdot
+cad/_scratch_close*
+cad/_tmp_*
+~$*.SLD*
+*.SLDDRW
+
+# ---------------------------------------------------------------------------
+# WorkBuddy artifact pointers / editor junk
+# ---------------------------------------------------------------------------
+*.miora
+Thumbs.db
+.DS_Store
+.idea/
+.vscode/

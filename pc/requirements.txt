@@ -1,0 +1,10 @@
+psutil>=5.9
+pyserial>=3.5
+nvidia-ml-py>=12.0     # 可选：NVIDIA 显卡利用率 / 温度 / 显存
+pillow>=9.0            # 可选：仅 --screenshot / --snap / --asr-test 相关工具需要
+numpy>=1.24            # 语音 PCM 处理
+sherpa-onnx>=1.10      # 离线语音识别（模型见 README）
+pywin32>=306           # 把识别出的文字注入 WorkBuddy 桌面端
+bleak>=0.22            # 可选：电脑蓝牙 BLE 配网（控制台「无线网络」页 / box3_ble.py）
+pystray>=0.19          # Windows 系统托盘小图标与右键菜单（pc/desktop.py）
+esptool>=4.8,<5        # 独立 EXE 内置的固件烧录工具（无 ESP-IDF 环境也能刷写）

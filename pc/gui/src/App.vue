@@ -1,0 +1,293 @@
+<script setup>
+import { computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { state, actions, startPolling, stopPolling, toast, run } from './store'
+import OverviewTab from './components/OverviewTab.vue'
+import WifiTab from './components/WifiTab.vue'
+import MonitorTab from './components/MonitorTab.vue'
+import VoiceTab from './components/VoiceTab.vue'
+import WbTab from './components/WbTab.vue'
+import ScreenTab from './components/ScreenTab.vue'
+import UpdateTab from './components/UpdateTab.vue'
+import FirmwareTab from './components/FirmwareTab.vue'
+import LogPanel from './components/LogPanel.vue'
+
+const tabs = [
+  { id: 'overview', label: '设备概览' },
+  { id: 'wifi', label: '无线网络' },
+  { id: 'monitor', label: '电脑监控' },
+  { id: 'voice', label: '语音助手' },
+  { id: 'wb', label: '积分签到' },
+  { id: 'screen', label: '息屏设置' },
+  { id: 'update', label: '版本更新' },
+  { id: 'firmware', label: '固件与烧录' }
+]
+const tabIds = tabs.map((t) => t.id)
+
+function tabFromHash() {
+  const h = location.hash.replace(/^#\/?/, '')
+  return tabIds.includes(h) ? h : null
+}
+
+const initialTab = tabFromHash()
+if (initialTab) state.tab = initialTab
+
+watch(() => state.tab, (t) => {
+  if (location.hash !== '#' + t) {
+    history.replaceState(null, '', '#' + t)
+  }
+})
+
+function onHashChange() {
+  const t = tabFromHash()
+  if (t && t !== state.tab) state.tab = t
+}
+
+const snap = computed(() => state.snapshot)
+const dev = computed(() => snap.value?.device || {})
+const connected = computed(() => !!dev.value.connected)
+const port = computed(() => dev.value.port || '')
+const isWifiLink = computed(() => dev.value.kind === 'wifi')
+const linkText = computed(() => {
+  if (!connected.value) return '等待设备连接'
+  return '已连接 ' + (isWifiLink.value ? 'WiFi ' : 'USB ') + port.value
+})
+const devFw = computed(() => dev.value.pong?.fw || '')
+const localFw = computed(() => snap.value?.firmware?.local_version || '')
+const verMatch = computed(() => !!(devFw.value && localFw.value && devFw.value === localFw.value))
+const flashing = computed(() => !!snap.value?.flash?.busy)
+
+const appInfo = computed(() => state.appInfo)
+const autostartOn = computed(() => !!(state.appInfo?.autostart?.enabled))
+const trayOn = computed(() => !!state.appInfo?.tray)
+const isExe = computed(() => !!state.appInfo?.frozen)
+
+async function loadAppInfo() {
+  try { state.appInfo = await actions.appInfo() } catch (e) { /* backend too old */ }
+}
+
+async function toggleAutostart() {
+  if (!state.appInfo?.autostart?.available) {
+    toast('开机自启仅支持 Windows', 'error')
+    return
+  }
+  const next = !autostartOn.value
+  const r = await run('autostart', () => actions.setAutostart(next))
+  if (r) {
+    await loadAppInfo()
+    toast(next ? '已开启开机自启（登录后静驻托盘）' : '已关闭开机自启', 'ok')
+  }
+}
+
+async function minimizeToTray() {
+  if (!trayOn.value) { toast('系统托盘未启动', 'error'); return }
+  const r = await run('tray', () => actions.tray('hide'))
+  if (r) toast(r.hidden ? '已最小化到托盘，点右下角小图标恢复' : '未找到控制台窗口', r.hidden ? 'ok' : 'error')
+}
+
+async function openDataDir() {
+  await run('openData', () => actions.openFolder('data'))
+}
+
+function showAbout() {
+  const v = appInfo.value?.version || '1.3.0'
+  toast(`BOX3 桌面助手 v${v}${isExe.value ? ' · EXE 版' : ' · 源码运行'}`, 'info')
+}
+
+// Clicking the window's X: tell the backend to keep the tray alive.
+// The backend also watches the window handle, so this is only a fast hint.
+function onBeforeUnload() {
+  try {
+    const body = new Blob(['{}'], { type: 'application/json' })
+    if (navigator.sendBeacon) navigator.sendBeacon('/api/window/closing', body)
+    else fetch('/api/window/closing', { method: 'POST', body, keepalive: true })
+  } catch (e) { /* closing anyway */ }
+}
+
+onMounted(() => {
+  startPolling()
+  loadAppInfo()
+  window.addEventListener('hashchange', onHashChange)
+  window.addEventListener('beforeunload', onBeforeUnload)
+})
+onBeforeUnmount(() => {
+  stopPolling()
+  window.removeEventListener('hashchange', onHashChange)
+  window.removeEventListener('beforeunload', onBeforeUnload)
+})
+
+function badge(id) {
+  if (id === 'wifi') {
+    const ws = snap.value?.device?.wifi_status || {}
+    if (ws.state === 'connected') return { text: isWifiLink.value ? 'WiFi' : '已联网', cls: 'ok' }
+    if (ws.state === 'connecting') return { text: '连接中', cls: 'warn' }
+    if (ws.state === 'failed') return { text: '失败', cls: 'warn' }
+    if (ws.state === 'noconf') return { text: '未配网', cls: 'warn' }
+    return null
+  }
+  if (id === 'voice') {
+    const v = snap.value?.voice
+    if (!v) return null
+    if (v.recording) return { text: '录音中', cls: 'warn' }
+    if (v.state === 'thinking' || v.state === 'sending') return { text: '处理中', cls: 'warn' }
+    if (v.asr_ready) return { text: '就绪', cls: 'ok' }
+    if (v.asr_available) return { text: '加载中', cls: 'warn' }
+    return { text: '不可用', cls: 'warn' }
+  }
+  if (id === 'wb') {
+    const w = snap.value?.wb
+    if (!w) return null
+    if (w.today) return { text: '已签', cls: 'ok' }
+    return { text: '待签', cls: 'warn' }
+  }
+  if (id === 'screen') {
+    const s = snap.value?.screen
+    if (!s || !s.enabled) return null
+    return s.desired ? { text: '息屏中', cls: 'warn' } : { text: '亮屏', cls: 'ok' }
+  }
+  if (id === 'update') {
+    const u = snap.value?.update
+    if (!u) return null
+    if (u.pc_available) return { text: '新版本', cls: 'warn' }
+    if (u.fw_available) return { text: '固件', cls: 'warn' }
+    return null
+  }
+  if (id === 'firmware') {
+    if (flashing.value) return { text: '烧录中', cls: 'warn' }
+    if (!devFw.value || !localFw.value) return null
+    return verMatch.value ? { text: '最新', cls: 'ok' } : { text: '可更新', cls: 'warn' }
+  }
+  return null
+}
+
+async function quitApp() {
+  if (!window.confirm('退出 BOX3 控制台？后台服务将停止，设备会回到等待连接页面。')) return
+  try { await actions.shutdown() } catch (e) { /* ignore */ }
+  setTimeout(() => window.close(), 150)
+}
+
+function switchTab(id) {
+  state.tab = id
+}
+</script>
+
+<template>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#22d3ee" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7L12 2.5Z" />
+            <path d="M3.5 7 12 11.7 20.5 7" />
+            <path d="M12 11.7v9.8" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">BOX3 桌面助手</div>
+          <div class="brand-sub">ESP32-S3 Control Console</div>
+        </div>
+      </div>
+
+      <div class="top-spacer" />
+
+      <span class="status-pill" :class="connected ? 'on' : 'off'">
+        <span class="dot"></span>
+        {{ linkText }}
+      </span>
+      <span v-if="devFw" class="chip" :class="verMatch ? 'green' : 'amber'">
+        设备固件 <b>v{{ devFw }}</b>
+      </span>
+      <span v-if="localFw" class="chip">
+        本地固件 <b>v{{ localFw }}</b>
+      </span>
+      <button class="btn ghost sm" title="退出控制台" @click="quitApp">退出</button>
+    </header>
+
+    <div class="body">
+      <aside class="sidebar">
+        <div class="nav-label">控制台</div>
+        <button
+          v-for="t in tabs"
+          :key="t.id"
+          class="nav-item"
+          :class="{ active: state.tab === t.id }"
+          @click="switchTab(t.id)"
+        >
+          <!-- icons -->
+          <svg v-if="t.id === 'overview'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg>
+          <svg v-else-if="t.id === 'wifi'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 9a15 15 0 0 1 19 0"/><path d="M5.8 12.6a10 10 0 0 1 12.4 0"/><path d="M9.2 16.1a5 5 0 0 1 5.6 0"/><circle cx="12" cy="19.4" r="0.9" fill="currentColor"/></svg>
+          <svg v-else-if="t.id === 'monitor'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l4.5-5 4 3.2L15.5 9 21 13"/><path d="M3 4v16h18"/></svg>
+          <svg v-else-if="t.id === 'voice'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>
+          <svg v-else-if="t.id === 'wb'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.6 6.1.8-4.5 4.2 1.2 6L12 16.8 6.6 19.6l1.2-6L3.3 9.4l6.1-.8L12 3Z"/></svg>
+          <svg v-else-if="t.id === 'screen'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"/></svg>
+          <svg v-else-if="t.id === 'update'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="m7.5 10 4.5 4.5L16.5 10"/><path d="M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V17"/></svg>
+          <svg v-else width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>
+          <span>{{ t.label }}</span>
+          <span v-if="badge(t.id)" class="nav-badge" :class="badge(t.id).cls">{{ badge(t.id).text }}</span>
+        </button>
+
+        <div class="sidebar-tools">
+          <button class="tool-btn" :class="{ active: autostartOn }"
+                  :title="autostartOn ? '开机自动启动：已开启（点击关闭）' : '开机自动启动：已关闭（点击开启）'"
+                  @click="toggleAutostart">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5v9"/><path d="M6.4 6.1a8.5 8.5 0 1 0 11.2 0"/></svg>
+          </button>
+          <button class="tool-btn" :class="{ disabled: !trayOn }" title="最小化到系统托盘（右下角小图标）" @click="minimizeToTray">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8"/><path d="M9 12.5 12 15.5 15 12.5"/></svg>
+          </button>
+          <button class="tool-btn" title="打开数据目录（缓存 / 录音）" @click="openDataDir">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4l2 2.5h9A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5Z"/></svg>
+          </button>
+          <button class="tool-btn" title="关于 / 版本" @click="showAbout">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="7.8" r="0.9" fill="currentColor" stroke="none"/></svg>
+          </button>
+          <span class="tools-label">桌面功能</span>
+        </div>
+
+        <div class="sidebar-foot">
+          <b>快捷键说明</b><br />
+          K2 电脑监控 · K1 语音助手<br />
+          K0 积分签到 · RES 硬件复位<br />
+          触摸可点击页签或左右滑动切换
+        </div>
+      </aside>
+
+      <main class="main">
+        <div class="content">
+          <div v-if="state.offline" class="offline-banner">
+            <span class="dot" style="width:8px;height:8px;border-radius:50%;background:currentColor"></span>
+            无法连接本地后台服务（python pc/box3_hub_gui.py 是否已退出？）
+          </div>
+          <div v-if="!state.offline && state.tab !== 'update' && snap?.update?.pc_available"
+               class="offline-banner update-banner" @click="switchTab('update')">
+            <span class="dot" style="width:8px;height:8px;border-radius:50%;background:currentColor"></span>
+            发现新版本 v{{ snap.update.latest_version }}（当前 v{{ snap.update.current_version }}），点击前往更新
+          </div>
+          <div v-else-if="!state.offline && state.tab !== 'update' && snap?.update?.fw_available"
+               class="offline-banner update-banner" @click="switchTab('update')">
+            <span class="dot" style="width:8px;height:8px;border-radius:50%;background:currentColor"></span>
+            设备固件可升级到 v{{ snap.update.latest_fw }}，点击前往更新
+          </div>
+          <div v-if="state.loading && !snap" class="empty-state">
+            <span class="spinner"></span>
+            <span>正在读取控制台状态…</span>
+          </div>
+          <template v-else-if="snap">
+            <OverviewTab v-if="state.tab === 'overview'" class="tab-enter" />
+            <WifiTab v-else-if="state.tab === 'wifi'" class="tab-enter" />
+            <MonitorTab v-else-if="state.tab === 'monitor'" class="tab-enter" />
+            <VoiceTab v-else-if="state.tab === 'voice'" class="tab-enter" />
+            <WbTab v-else-if="state.tab === 'wb'" class="tab-enter" />
+            <ScreenTab v-else-if="state.tab === 'screen'" class="tab-enter" />
+            <UpdateTab v-else-if="state.tab === 'update'" class="tab-enter" />
+            <FirmwareTab v-else-if="state.tab === 'firmware'" class="tab-enter" />
+          </template>
+        </div>
+        <LogPanel />
+      </main>
+    </div>
+
+    <transition name="toast">
+      <div v-if="state.toast" class="toast" :class="state.toast.kind">{{ state.toast.text }}</div>
+    </transition>
+  </div>
+</template>

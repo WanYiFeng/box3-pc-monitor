@@ -1,0 +1,32 @@
+# Normalise text files; keep Windows scripts with CRLF.
+* text=auto eol=lf
+*.bat   text eol=crlf
+*.cmd   text eol=crlf
+*.ps1   text eol=crlf
+*.c     text eol=lf
+*.h     text eol=lf
+*.py    text eol=lf
+*.md    text eol=lf
+*.vue   text eol=lf
+*.js    text eol=lf
+*.css   text eol=lf
+*.json  text eol=lf
+
+# Binary assets
+*.png   binary
+*.jpg   binary
+*.ico   binary
+*.wav   binary
+*.onnx  binary
+*.stl   binary
+*.3mf   binary
+*.SLDPRT binary
+*.SLDASM binary
+*.prtdot binary
+*.asmdot binary
+*.elf   binary
+*.bin   binary
+
+# The single-file EXE is >100 MB, above GitHub's hard per-file limit:
+# store it with Git LFS (run `git lfs install` once before cloning/pushing).
+dist/*.exe filter=lfs diff=lfs merge=lfs -text

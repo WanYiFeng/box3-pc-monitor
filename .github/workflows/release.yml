@@ -1,0 +1,121 @@
+name: Release
+
+# 打 tag 即发布：git tag v1.5.0 && git push origin v1.5.0
+# 产物：
+#   BOX3Console.exe        单文件控制台（自动更新会下载它）
+#   box3_pc_monitor.bin    ESP32-S3 应用固件（烧录地址 0x10000）
+#   update.json            更新清单（版本号 + SHA-256）
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v6.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build firmware
+        shell: bash
+        run: |
+          cd firmware
+          idf.py set-target esp32s3
+          idf.py build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware
+          path: firmware/build/box3_pc_monitor.bin
+          if-no-files-found: error
+
+  console:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Build Vue frontend
+        run: |
+          cd pc/gui
+          npm ci
+          npm run build
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          architecture: "x64"
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r pc/requirements.txt pyinstaller
+
+      - name: Build single-file console EXE
+        run: python -m PyInstaller --noconfirm --distpath dist --workpath build/pyinstaller-onefile packaging/BOX3Console-onefile.spec
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: console
+          path: dist/BOX3Console.exe
+          if-no-files-found: error
+
+  release:
+    needs: [firmware, console]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: console
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware
+          path: release
+
+      - name: Generate update.json
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          version = tag.lstrip("vV")
+          cmake = open("firmware/CMakeLists.txt", encoding="utf-8").read()
+          m = re.search(r"project\s*\([^)]*VERSION\s+([0-9][0-9A-Za-z.\-+]*)", cmake)
+          fw_ver = m.group(1) if m else "0.0.0"
+
+          def meta(path):
+              data = open(path, "rb").read()
+              return {"name": os.path.basename(path), "size": len(data),
+                      "sha256": hashlib.sha256(data).hexdigest()}
+
+          exe = meta("release/BOX3Console.exe")
+          fw = meta("release/box3_pc_monitor.bin")
+          manifest = {
+              "version": version,
+              "tag": tag,
+              "firmware": fw_ver,
+              "assets": {"exe": exe, "firmware": fw},
+          }
+          with open("release/update.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+          print(json.dumps(manifest, ensure_ascii=False, indent=2))
+          print("--- git log ---")
+          print(subprocess.run(["git", "log", "-1", "--pretty=%B"], capture_output=True, text=True).stdout)
+          PY
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: BOX3 桌面助手 ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            release/BOX3Console.exe
+            release/box3_pc_monitor.bin
+            release/update.json

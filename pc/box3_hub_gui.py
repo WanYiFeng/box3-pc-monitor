@@ -28,6 +28,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 import webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
@@ -93,7 +94,7 @@ GUI_DIR = os.path.join(HERE, "gui")
 DIST_DIR = os.path.join(GUI_DIR, "dist")
 UPLOAD_DIR = os.path.join(CACHE_DIR, "uploads")
 PREVIEW_PNG = os.path.join(CACHE_DIR, "preview.png")
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 SCREEN_CONFIG = os.path.join(DATA_DIR, "screen_schedule.json")
 MIN_SLEEP_FW = "1.5.16"     # first firmware with the SLEEP / SLEEP_STATE protocol
 
@@ -1869,8 +1870,88 @@ def open_app_window(url):
         return False
 
 
+_SINGLE_MUTEX = None          # keep the handle alive for the whole process
+
+
+def _single_instance_acquire():
+    """Windows named mutex so only one console backend runs per user session.
+
+    Returns ``(is_first, handle)``. On other platforms (or if the call fails)
+    it always reports True so startup is never blocked.
+    """
+    if os.name != "nt":
+        return True, None
+    try:
+        import ctypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateMutexW.restype = ctypes.c_void_p
+        k32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+        k32.CloseHandle.argtypes = [ctypes.c_void_p]
+        handle = k32.CreateMutexW(None, False, "Local\\BOX3Console.SingleInstance")
+        err = ctypes.get_last_error()
+        if not handle:
+            return True, None
+        if err == 183:              # ERROR_ALREADY_EXISTS
+            k32.CloseHandle(handle)
+            return False, None
+        return True, handle
+    except Exception:
+        return True, None
+
+
+def _port_file():
+    return os.path.join(DATA_DIR, "hub.port")
+
+
+def _write_port_file(port):
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        with open(_port_file(), "w", encoding="utf-8") as f:
+            f.write(str(int(port)))
+    except OSError:
+        pass
+
+
+def _remove_port_file(port):
+    try:
+        p = _port_file()
+        with open(p, "r", encoding="utf-8") as f:
+            cur = f.read().strip()
+        if cur == str(int(port)):
+            os.remove(p)
+    except OSError:
+        pass
+
+
+def _notify_existing_instance():
+    """Ask the already-running console to show its window (single instance)."""
+    port = 0
+    for _ in range(25):             # first launch may still be binding/writing
+        try:
+            with open(_port_file(), "r", encoding="utf-8") as f:
+                port = int(f.read().strip() or 0)
+        except (OSError, ValueError):
+            port = 0
+        if port:
+            break
+        time.sleep(0.15)
+    candidates = ([port] if port else []) + [p for p in range(8765, 8795) if p != port]
+    for p in candidates:
+        try:
+            req = urllib.request.Request(
+                "http://127.0.0.1:%d/api/tray" % p,
+                data=json.dumps({"action": "show"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=1.2) as r:
+                if r.status == 200:
+                    return True
+        except Exception:
+            continue
+    return False
+
+
 def main():
-    global HUB, SERVER, TRAY_RUNNING, UPDATER
+    global HUB, SERVER, TRAY_RUNNING, UPDATER, _SINGLE_MUTEX
     if "--esptool" in sys.argv:
         # 独立 EXE 自带的 esptool 入口（firmware flashing without ESP-IDF）
         idx = sys.argv.index("--esptool")
@@ -1889,7 +1970,20 @@ def main():
     ap.add_argument("--tray", action="store_true", help="启用系统托盘图标与菜单")
     ap.add_argument("--no-tray", action="store_true", help="禁用系统托盘")
     ap.add_argument("--update-repo", default="", help="GitHub 仓库 owner/repo（自动更新）")
+    ap.add_argument("--multi", action="store_true", help="允许同时运行多个实例（调试用）")
     args = ap.parse_args()
+
+    # Single instance: a second launch only brings the existing window back.
+    if args.multi or os.environ.get("BOX3_ALLOW_MULTI") == "1":
+        first, _SINGLE_MUTEX = True, None
+    else:
+        first, _SINGLE_MUTEX = _single_instance_acquire()
+    if not first:
+        pm._utf8_console()
+        ok = _notify_existing_instance()
+        sys.stdout.write("BOX3 控制台已在运行，已唤回现有窗口\n" if ok else
+                         "BOX3 控制台已在运行（未能联系到现有实例）\n")
+        return
 
     port = _pick_port(args.port)
     STATE.server_port = port
@@ -1901,6 +1995,7 @@ def main():
     httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     httpd.daemon_threads = True
     SERVER = httpd
+    _write_port_file(port)
     url = "http://127.0.0.1:%d/" % port
     STATE.server_url = url
     if SCREEN is not None:
@@ -1957,6 +2052,7 @@ def main():
         if desktop is not None:
             desktop.stop_close_watch()
             desktop.stop_tray()
+        _remove_port_file(port)
         httpd.server_close()
 
 

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { state, actions, run, toast } from '../store'
 import { PAGE_NAMES, PAGE_ACCENTS, fmtTime, fmtDateTime } from '../format'
 
@@ -118,6 +118,36 @@ function savePng() {
 function toggleAutoPreview(e) {
   actions.saveSettings({ auto_preview: e.target.checked }).catch((err) => toast(err.message, 'error'))
 }
+
+// ---- desktop integration: autostart switch on the overview page ----
+const appInfo = computed(() => state.appInfo || {})
+const autostart = computed(() => appInfo.value.autostart || {})
+const autostartOn = computed(() => !!autostart.value.enabled)
+const autostartAvailable = computed(() => !!autostart.value.available)
+const trayOn = computed(() => !!appInfo.value.tray)
+
+async function refreshAppInfo() {
+  try { state.appInfo = await actions.appInfo() } catch (e) { /* backend offline / old */ }
+}
+
+async function toggleAutostart(e) {
+  const next = !!e.target.checked
+  if (!autostartAvailable.value) {
+    e.target.checked = autostartOn.value
+    toast('开机自启仅支持 Windows 桌面版', 'error')
+    return
+  }
+  try {
+    await actions.setAutostart(next)
+    await refreshAppInfo()
+    toast(next ? '已开启开机自启（登录后静默驻留托盘）' : '已关闭开机自启', 'ok')
+  } catch (err) {
+    e.target.checked = autostartOn.value
+    toast(err.message || '设置失败', 'error')
+  }
+}
+
+onMounted(() => { refreshAppInfo() })
 </script>
 
 <template>
@@ -235,6 +265,47 @@ function toggleAutoPreview(e) {
 
       <!-- right column -->
       <div class="stack">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">桌面与开机自启</div>
+              <div class="card-sub">登录 Windows 后静默驻留系统托盘，不弹窗</div>
+            </div>
+            <div class="spacer"></div>
+            <span class="chip" :class="autostartOn ? 'green' : (autostartAvailable ? '' : 'amber')">
+              {{ !autostartAvailable ? '仅支持 Windows' : (autostartOn ? '自启已开启' : '自启已关闭') }}
+            </span>
+          </div>
+
+          <div class="autostart-row">
+            <div class="autostart-text">
+              <div class="autostart-title">开机自动启动</div>
+              <div class="autostart-sub">
+                写入当前用户的启动项（<code>HKCU\Software\Microsoft\Windows\CurrentVersion\Run</code>），
+                登录后以 <code>--tray --no-browser</code> 在右下角托盘常驻，点托盘图标即可唤出控制台；
+                关闭即删除该启动项。无需管理员权限。
+              </div>
+            </div>
+            <label class="switch" :class="{ disabled: !autostartAvailable }"
+                   :title="autostartAvailable ? '开机自动启动（点击切换）' : '仅 Windows 桌面版支持'">
+              <input type="checkbox" :checked="autostartOn" :disabled="!autostartAvailable" @change="toggleAutostart" />
+              <span class="track"></span>
+              <span>{{ autostartOn ? '已开启' : '已关闭' }}</span>
+            </label>
+          </div>
+
+          <div class="info-list mt-12">
+            <div class="info-row">
+              <span class="k">系统托盘</span>
+              <span class="v">{{ trayOn ? '已运行（右下角六边形小图标）' : '未启用' }}</span>
+            </div>
+            <div class="info-row">
+              <span class="k">启动命令</span>
+              <span class="v mono" style="word-break: break-all">{{ autostart.command || autostart.expected || '—' }}</span>
+            </div>
+          </div>
+        </div>
+
         <div class="card">
           <div class="card-head">
             <div class="card-title">硬件自检</div>

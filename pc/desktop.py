@@ -20,6 +20,7 @@ are missing) the helpers degrade to no-ops and the HTTP backend still runs.
 import os
 import sys
 import threading
+import time
 
 IS_WIN = sys.platform == "win32"
 IS_FROZEN = bool(getattr(sys, "frozen", False))
@@ -32,6 +33,9 @@ _exe_path = os.path.abspath(sys.executable) if IS_FROZEN else ""
 _hidden_windows = []
 _icon = None
 _handlers = {}
+_win_lock = threading.RLock()
+_last_open_ts = 0.0
+OPEN_DEBOUNCE = 4.0     # ignore repeated "open" requests while a new window starts
 
 
 # --------------------------------------------------------------------------
@@ -99,6 +103,16 @@ def autostart_set(enabled):
 # --------------------------------------------------------------------------
 # chromeless browser window hide / show
 # --------------------------------------------------------------------------
+def _is_console_title(title):
+    """True only for the console app window (page title 'BOX3 桌面助手 · 控制台').
+
+    A normal Chrome window that merely mentions BOX3 (e.g. a viewer for a 3D
+    model page) must never be hidden, restored or counted as the console.
+    """
+    t = (title or "").strip()
+    return t.startswith(APP_TITLE)
+
+
 def _enum_app_windows():
     if not IS_WIN:
         return []
@@ -117,7 +131,7 @@ def _enum_app_windows():
             if win32gui.GetClassName(hwnd) not in ("Chrome_WidgetWin_0", "Chrome_WidgetWin_1"):
                 return
             title = win32gui.GetWindowText(hwnd)
-            if title and ("BOX3" in title or "桌面助手" in title):
+            if _is_console_title(title):
                 found.append(hwnd)
         except Exception:
             pass
@@ -138,31 +152,95 @@ def hide_console():
         import win32con
     except Exception:
         return 0
-    wins = _enum_app_windows()
-    for hwnd in wins:
+    with _win_lock:
+        wins = _enum_app_windows()
+        for hwnd in wins:
+            try:
+                win32gui.ShowWindow(hwnd, win32con.SW_HIDE)
+            except Exception:
+                pass
+        if wins:
+            _hidden_windows[:] = wins
+        return len(wins)
+
+
+def _bring_to_front(hwnd):
+    """Show + restore + activate a window owned by another process."""
+    try:
+        import win32gui
+        import win32con
+    except Exception:
+        return
+    try:
+        if win32gui.IsIconic(hwnd):
+            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+        else:
+            win32gui.ShowWindow(hwnd, win32con.SW_SHOW)
+        fg = 0
+        tid_fg = tid_me = 0
         try:
-            win32gui.ShowWindow(hwnd, win32con.SW_HIDE)
+            import win32api
+            import win32process
+            fg = win32gui.GetForegroundWindow()
+            tid_me = win32api.GetCurrentThreadId()
+            if fg:
+                tid_fg = win32process.GetWindowThreadProcessId(fg)[0]
         except Exception:
-            pass
-    if wins:
-        _hidden_windows[:] = wins
-    return len(wins)
+            tid_fg = tid_me = 0
+        attached = False
+        if tid_fg and tid_me and tid_fg != tid_me:
+            try:
+                win32process.AttachThreadInput(tid_me, tid_fg, True)
+                attached = True
+            except Exception:
+                attached = False
+        try:
+            win32gui.BringWindowToTop(hwnd)
+            win32gui.SetForegroundWindow(hwnd)
+        finally:
+            if attached:
+                try:
+                    win32process.AttachThreadInput(tid_me, tid_fg, False)
+                except Exception:
+                    pass
+    except Exception:
+        pass
 
 
 def show_console():
-    """Restore hidden windows; open a new console window if none exist.
+    """Restore the hidden console window; open one only when none exists.
 
-    Chrome may leave more than one app window for the same profile, so only
-    one window is kept visible (otherwise clicking the tray icon repeatedly
-    stacks duplicate console windows).
+    Any console window that exists (visible, minimized or hidden with
+    ``SW_HIDE``) is reused; a new window is spawned only when there is none,
+    and repeated calls while that window is still starting are debounced so
+    clicking the tray icon several times never stacks duplicate windows.
     """
-    import win32gui
-    import win32con
-    all_wins = _enum_app_windows()
-    hidden = [h for h in list(_hidden_windows) if h in all_wins]
-    visible = [h for h in all_wins if win32gui.IsWindowVisible(h)]
-    keep = hidden[0] if hidden else (visible[0] if visible else None)
-    if keep is None:
+    global _last_open_ts
+    if not IS_WIN:
+        return 0
+    try:
+        import win32gui
+        import win32con
+    except Exception:
+        return 0
+    with _win_lock:
+        all_wins = _enum_app_windows()
+        if all_wins:
+            visible = [h for h in all_wins if win32gui.IsWindowVisible(h)]
+            keep = visible[0] if visible else all_wins[0]
+            for h in all_wins:
+                if h != keep:
+                    try:
+                        win32gui.ShowWindow(h, win32con.SW_HIDE)
+                    except Exception:
+                        pass
+            _bring_to_front(keep)
+            _hidden_windows[:] = []
+            return 1
+        now = time.time()
+        if now - _last_open_ts < OPEN_DEBOUNCE:
+            return 0
+        _last_open_ts = now
         fn = _handlers.get("open")
         if fn:
             try:
@@ -171,19 +249,6 @@ def show_console():
                 pass
         _hidden_windows[:] = []
         return 0
-    for hwnd in visible:
-        if hwnd != keep:
-            try:
-                win32gui.ShowWindow(hwnd, win32con.SW_HIDE)
-            except Exception:
-                pass
-    try:
-        win32gui.ShowWindow(keep, win32con.SW_SHOW)
-        win32gui.SetForegroundWindow(keep)
-    except Exception:
-        pass
-    _hidden_windows[:] = []
-    return 1
 
 
 # --------------------------------------------------------------------------

@@ -42,14 +42,14 @@ OPEN_DEBOUNCE = 4.0     # ignore repeated "open" requests while a new window sta
 # paths & helpers
 # --------------------------------------------------------------------------
 def app_command():
-    """Command line used for the Run key."""
+    """Command line used for the Run key (always silent: tray only)."""
     if IS_FROZEN:
-        return '"%s" --tray --no-browser' % _exe_path
+        return '"%s" --tray --no-browser --silent' % _exe_path
     pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
     if not os.path.isfile(pyw):
         pyw = sys.executable
     script = os.path.abspath(os.path.join(os.path.dirname(__file__), "box3_hub_gui.py"))
-    return '"%s" "%s" --tray --no-browser' % (pyw, script)
+    return '"%s" "%s" --tray --no-browser --silent' % (pyw, script)
 
 
 def _log(msg):

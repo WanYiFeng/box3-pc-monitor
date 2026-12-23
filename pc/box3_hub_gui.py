@@ -94,7 +94,7 @@ GUI_DIR = os.path.join(HERE, "gui")
 DIST_DIR = os.path.join(GUI_DIR, "dist")
 UPLOAD_DIR = os.path.join(CACHE_DIR, "uploads")
 PREVIEW_PNG = os.path.join(CACHE_DIR, "preview.png")
-APP_VERSION = "1.5.1"
+APP_VERSION = "1.5.2"
 SCREEN_CONFIG = os.path.join(DATA_DIR, "screen_schedule.json")
 MIN_SLEEP_FW = "1.5.16"     # first firmware with the SLEEP / SLEEP_STATE protocol
 
@@ -1950,6 +1950,26 @@ def _notify_existing_instance():
     return False
 
 
+def _early_logon(seconds=120.0):
+    """True when Windows Explorer just started (we are in the logon window).
+
+    Used to keep logon launches silent: even if Windows' "restart apps" or a
+    shortcut omits --silent, startup right after login should only put the
+    tray icon up, never pop the console window.
+    """
+    try:
+        import psutil
+        now = time.time()
+        for p in psutil.process_iter(["name", "create_time"]):
+            if (p.info.get("name") or "").lower() == "explorer.exe":
+                ct = p.info.get("create_time") or 0.0
+                if ct and now - float(ct) < seconds:
+                    return True
+    except Exception:
+        pass
+    return False
+
+
 def main():
     global HUB, SERVER, TRAY_RUNNING, UPDATER, _SINGLE_MUTEX
     if "--esptool" in sys.argv:
@@ -1969,6 +1989,7 @@ def main():
     ap.add_argument("--dev", action="store_true", help="前端开发模式（跳转到 Vite 5173）")
     ap.add_argument("--tray", action="store_true", help="启用系统托盘图标与菜单")
     ap.add_argument("--no-tray", action="store_true", help="禁用系统托盘")
+    ap.add_argument("--silent", action="store_true", help="静默启动：不打开控制台窗口、不弹提示（开机自启使用）")
     ap.add_argument("--update-repo", default="", help="GitHub 仓库 owner/repo（自动更新）")
     ap.add_argument("--multi", action="store_true", help="允许同时运行多个实例（调试用）")
     args = ap.parse_args()
@@ -1979,6 +2000,9 @@ def main():
     else:
         first, _SINGLE_MUTEX = _single_instance_acquire()
     if not first:
+        if args.silent:
+            # Autostart second instance: never pop the existing window.
+            return
         pm._utf8_console()
         ok = _notify_existing_instance()
         sys.stdout.write("BOX3 控制台已在运行，已唤回现有窗口\n" if ok else
@@ -2032,7 +2056,18 @@ def main():
     if desktop is not None:
         desktop.start_close_watch(_on_window_closed)
 
-    if not args.no_browser:
+    # Logon launch (Run key / Windows "restart apps" / startup shortcut):
+    # stay silent in the tray - never pop the console window.  Clicking the
+    # tray icon (or launching the EXE again by hand) still opens the window.
+    silent_start = bool(args.silent or args.no_browser)
+    if not silent_start and desktop is not None:
+        try:
+            if desktop.autostart_get().get("enabled") and _early_logon():
+                silent_start = True
+                ulog("检测到登录后自动启动：静默驻留托盘，不弹出控制台窗口")
+        except Exception:
+            pass
+    if not silent_start:
         open_app_window(url)
 
     try:

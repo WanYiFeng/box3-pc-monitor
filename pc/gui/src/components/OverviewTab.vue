@@ -282,7 +282,7 @@ onMounted(() => { refreshAppInfo() })
               <div class="autostart-title">开机自动启动</div>
               <div class="autostart-sub">
                 写入当前用户的启动项（<code>HKCU\Software\Microsoft\Windows\CurrentVersion\Run</code>），
-                登录后以 <code>--tray --no-browser</code> 在右下角托盘常驻，点托盘图标即可唤出控制台；
+                登录后以 <code>--tray --no-browser --silent</code> 在右下角托盘静默常驻、不弹出窗口，点托盘图标即可唤出控制台；
                 关闭即删除该启动项。无需管理员权限。
               </div>
             </div>

@@ -64,6 +64,14 @@ def exit_code_for(exc):
     """
     if isinstance(exc, (OracleLayoutError, OracleTransportError, OracleOutputError)):
         return EXIT_ENV
+    msg = str(exc or "")
+    # OracleError 也包含「运行时/绑定/脚本目录」类环境错误（oracle 退出码 3
+    # 既可能是登录态失效，也可能是环境异常），按 stderr 关键字区分，避免把
+    # 环境问题误报成「登录已过期」把用户赶去重登。
+    env_hints = ("原生绑定不可用", "未找到 wb_oracle", "未找到 WorkBuddy", "客户端运行时",
+                 "oracle 输出异常", "Electron 真身探测失败", "oracle 进程异常退出")
+    if any(h in msg for h in env_hints):
+        return EXIT_ENV
     return EXIT_LOGIN
 
 
@@ -276,13 +284,50 @@ def request(method, path, body=None, here=None, timeout=60):
     except (OSError, subprocess.SubprocessError) as e:
         # 起不来/超时都属瞬态，单独归类，调用方据此决定重试而不是提示重登
         raise OracleTransportError("调用 oracle 失败: {}".format(e))
-    if proc.returncode == EXIT_TRANSPORT:
-        raise OracleTransportError((proc.stderr or "").strip()
-                                   or "oracle 网络请求失败（可重试）")
     if proc.returncode != 0:
-        raise OracleError((proc.stderr or "").strip()
-                          or "登录态不可用，请重新登录 WorkBuddy 客户端")
+        _fail_nonzero(proc)
     parsed = parse_output(proc.stdout)
     if not parsed:
         raise OracleOutputError("oracle 输出异常: {}".format(proc.stdout[:200]))
     return parsed
+
+
+def _fail_nonzero(proc):
+    """把 oracle 的非零退出码翻译成对应异常（3=登录态，4=网络，其它=运行时异常）。"""
+    rc = proc.returncode
+    err = (proc.stderr or "").strip()
+    out = (proc.stdout or "").strip().replace("\n", " ")[:200]
+    if rc == EXIT_TRANSPORT:
+        raise OracleTransportError(err or "oracle 网络请求失败（可重试）")
+    if rc == 3:
+        raise OracleError(err or "登录态不可用，请重新登录 WorkBuddy 客户端")
+    detail = err or ("stderr 为空" + ("；stdout=" + out if out else ""))
+    raise OracleLayoutError("oracle 进程异常退出（退出码 %s）：%s" % (rc, detail))
+
+
+def check(here=None, timeout=20):
+    """运行 oracle 的 check 模式：只验证登录态能否被解密读取，不发网络请求。
+
+    返回 non-sensitive 诊断 dict（tokenLength / tokenFingerprint / uidTail ...）；
+    失败抛 OracleError / OracleTransportError / OracleOutputError，语义同 request。
+    """
+    exe = find_exe()
+    oracle_dir = find_dir(here)
+    if not oracle_dir:
+        raise OracleError("未找到 wb_oracle 目录（可用 WB_ORACLE_DIR 指定）")
+    args = [exe, os.path.join(oracle_dir, "main.js"), "check"]
+    env = os.environ.copy()
+    env["ELECTRON_RUN_AS_NODE"] = "1"
+    try:
+        proc = subprocess.run(args, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace",
+                              timeout=timeout, env=env)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise OracleTransportError("调用 oracle 失败: {}".format(e))
+    if proc.returncode != 0:
+        _fail_nonzero(proc)
+    lines = [l for l in (proc.stdout or "").splitlines() if l.strip()]
+    try:
+        return json.loads(lines[-1])
+    except Exception:
+        raise OracleOutputError("oracle 输出异常: {}".format((proc.stdout or "")[:200]))

@@ -94,7 +94,7 @@ GUI_DIR = os.path.join(HERE, "gui")
 DIST_DIR = os.path.join(GUI_DIR, "dist")
 UPLOAD_DIR = os.path.join(CACHE_DIR, "uploads")
 PREVIEW_PNG = os.path.join(CACHE_DIR, "preview.png")
-APP_VERSION = "1.5.2"
+APP_VERSION = "1.5.3"
 SCREEN_CONFIG = os.path.join(DATA_DIR, "screen_schedule.json")
 MIN_SLEEP_FW = "1.5.16"     # first firmware with the SLEEP / SLEEP_STATE protocol
 
@@ -243,6 +243,7 @@ class AppState:
             "wb_refresh": 300.0,
             "auto_wb": True,
             "auto_checkin": True,
+            "auto_login_update": True,
             "auto_send": True,
             "auto_preview": True,
             "preview_interval": 3.0,
@@ -271,6 +272,8 @@ class AppState:
         self.ports = list_ports()
         self.wb = None
         self.wb_loading = False
+        self.wb_login = pm.wb_login_info()
+        self.wb_login_updating = False
         self.voice = {
             "state": "idle", "text": "", "err": "",
             "recording": False,
@@ -392,6 +395,9 @@ class Hub(threading.Thread):
         self._wifi_host = None          # last WiFi IP that answered (auto reconnect hint)
         self._last_discover = 0.0       # throttle for inline UDP discovery
         self._last_wifi_q = 0.0         # last "WIFI" status poll
+        self._wb_login_busy = False     # a login-refresh cycle is running
+        self._wb_login_stamp = None     # last seen WorkBuddy auth-file stamp
+        self._wb_login_last_auto = 0.0  # cooldown for auto login refresh
 
         self.voice.on_text = self._on_voice_text
         self.voice.on_state = self._on_voice_state
@@ -422,6 +428,73 @@ class Hub(threading.Thread):
         with self.st.lock:
             self.st.wb = data
             self.st.wb_loading = False
+        status = str(data.get("status") or "")
+        if "过期" in status or "无法读取" in status:
+            self._maybe_auto_login_update()
+
+    # ---------- WorkBuddy login-state auto refresh ----------
+    def _wb_login_watch_loop(self):
+        """Watch the WorkBuddy auth file: on change re-sync credits + device."""
+        while not self.stop_evt.is_set():
+            try:
+                info = pm.wb_login_info()
+                with self.st.lock:
+                    self.st.wb_login = info
+                    auto = bool(self.st.settings.get("auto_login_update", True))
+                stamp = info.get("stamp") or ""
+                if self._wb_login_stamp is None:
+                    self._wb_login_stamp = stamp
+                elif stamp != self._wb_login_stamp:
+                    self._wb_login_stamp = stamp
+                    if info.get("exists"):
+                        if auto:
+                            ulog("检测到 WorkBuddy 登录信息已更新（%s），自动重新同步积分" % info.get("updated"), "ok")
+                            self._wb_request(bool(self.st.settings.get("auto_checkin", True)))
+                        else:
+                            ulog("检测到 WorkBuddy 登录信息已更新（%s）" % info.get("updated"))
+            except Exception:
+                pass
+            self.stop_evt.wait(3.0)
+
+    def _maybe_auto_login_update(self):
+        with self.st.lock:
+            auto = bool(self.st.settings.get("auto_login_update", True))
+        if not auto or self._wb_login_busy:
+            return
+        now = time.time()
+        if now - self._wb_login_last_auto < 180.0:
+            return
+        self._wb_login_last_auto = now
+        threading.Thread(target=self.wb_login_update, args=(True, True), daemon=True).start()
+
+    def wb_login_update(self, auto=False, open_client=True):
+        """Update WorkBuddy login info: re-read, or launch client to refresh token."""
+        with self.st.lock:
+            if self._wb_login_busy:
+                return {"ok": True, "busy": True}
+            self._wb_login_busy = True
+            self.st.wb_login_updating = True
+        try:
+            ulog("正在更新 WorkBuddy 登录信息%s…" % ("（自动）" if auto else ""))
+            res = pm.wb_refresh_login(open_client=open_client, wait_s=30.0,
+                                      log=lambda m: ulog(m), should_stop=self.stop_evt.is_set)
+            info = pm.wb_login_info()
+            with self.st.lock:
+                self.st.wb_login = info
+                self._wb_login_stamp = info.get("stamp") or ""
+            if res.get("ok"):
+                ulog("WorkBuddy 登录信息已更新：%s" % (res.get("detail") or ""), "ok")
+                self._wb_request(bool(self.st.settings.get("auto_checkin", True)))
+            else:
+                ulog("WorkBuddy 登录信息不可用：%s" % (res.get("detail") or ""), "warn")
+            return res
+        except Exception as e:
+            ulog("更新 WorkBuddy 登录信息失败: %s" % e, "error")
+            return {"ok": False, "detail": str(e)}
+        finally:
+            with self.st.lock:
+                self._wb_login_busy = False
+                self.st.wb_login_updating = False
 
     # ---------- lifecycle ----------
     def run(self):
@@ -430,6 +503,7 @@ class Hub(threading.Thread):
         except Exception as e:
             ulog("资源采集初始化失败: %s" % e, "error")
         self._init_asr()
+        threading.Thread(target=self._wb_login_watch_loop, daemon=True, name="wb-login-watch").start()
 
         last_tele = 0.0
         last_wb = 0.0
@@ -886,7 +960,7 @@ class Hub(threading.Thread):
         except Exception as e:
             snap = pm._wb_err_snapshot("登录已过期" if getattr(e, "login", False) else
                                        (str(e) or "查询失败")[:16])
-            ulog("WorkBuddy 查询失败: %s" % e, "warn")
+            ulog("WorkBuddy 查询失败: %s%s" % (e, (" · " + e.detail) if getattr(e, "detail", "") else ""), "warn")
         self._on_wb_result(snap)
         if self.link.is_open():
             try:
@@ -1270,6 +1344,8 @@ def build_state():
             "ports": list(STATE.ports),
             "wb": STATE.wb,
             "wb_loading": STATE.wb_loading,
+            "wb_login": STATE.wb_login,
+            "wb_login_updating": STATE.wb_login_updating,
             "voice": dict(STATE.voice),
             "preview": dict(STATE.preview),
             "wifi": {"devices": list(STATE.wifi.get("devices") or []),
@@ -1374,6 +1450,11 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(app_info())
         if path == "/api/ports":
             return self._json({"ok": True, "ports": refresh_ports()})
+        if path == "/api/wb/login":
+            return self._json({"ok": True, "login": pm.wb_login_info(),
+                               "updating": STATE.wb_login_updating,
+                               "client_running": pm.wb_client_running(),
+                               "client_exe": pm.wb_find_client_exe()})
         if path == "/api/screen":
             if SCREEN is None:
                 return self._json({"ok": False, "error": "息屏调度模块不可用"}, 500)
@@ -1562,7 +1643,7 @@ class Handler(SimpleHTTPRequestHandler):
             patch = {}
             with STATE.lock:
                 cur = dict(STATE.settings)
-            for k in ("stream", "auto_wb", "auto_checkin", "auto_send", "auto_preview"):
+            for k in ("stream", "auto_wb", "auto_checkin", "auto_login_update", "auto_send", "auto_preview"):
                 if k in body:
                     patch[k] = _as_bool(body.get(k), cur[k])
             if "interval" in body:
@@ -1633,6 +1714,14 @@ class Handler(SimpleHTTPRequestHandler):
             checkin = _as_bool(body.get("checkin"), True)
             HUB.cmdq.put(("wb_refresh", checkin))
             return self._json({"ok": True})
+
+        if path == "/api/wb/login/refresh":
+            open_client = _as_bool(body.get("open_client"), True)
+            if HUB._wb_login_busy:
+                return self._json({"ok": True, "busy": True})
+            threading.Thread(target=HUB.wb_login_update,
+                             args=(False, open_client), daemon=True).start()
+            return self._json({"ok": True, "started": True})
 
         if path == "/api/voice/say":
             text = str(body.get("text") or "").strip()
@@ -1848,6 +1937,14 @@ def _find_browser():
 
 def open_app_window(url):
     """Open the console like a desktop app: chromeless browser window when possible."""
+    # Reuse an existing console window (and close stale duplicates) instead of
+    # spawning yet another window every time the app starts.
+    if desktop is not None:
+        try:
+            if desktop.focus_existing_console():
+                return True
+        except Exception:
+            pass
     profile_dir = os.path.join(CACHE_DIR, "browser-profile")
     os.makedirs(profile_dir, exist_ok=True)
     exe = _find_browser()

@@ -59,6 +59,32 @@ function saveRefresh() {
     .then(() => toast('自动刷新间隔已设为 ' + Math.round(sec / 60) + ' 分钟', 'ok'))
     .catch((e) => toast(e.message, 'error'))
 }
+
+const login = computed(() => state.snapshot?.wb_login || null)
+const loginUpdating = computed(() => !!state.snapshot?.wb_login_updating)
+const loginStatus = computed(() => {
+  const l = login.value
+  if (!l || !l.exists) return { cls: 'red', text: '未找到登录态' }
+  if (l.expired) return { cls: 'red', text: '已过期' }
+  if (l.remain_days != null && l.remain_days <= 3) return { cls: 'amber', text: '即将过期' }
+  return { cls: 'green', text: '有效' }
+})
+const loginExpires = computed(() => {
+  const l = login.value
+  if (!l || !l.expires_at) return '—'
+  const tail = l.remain_days != null ? (l.expired ? '已过期' : '剩余 ' + l.remain_days + ' 天') : ''
+  return fmtDateTime(l.expires_at) + (tail ? '（' + tail + '）' : '')
+})
+const loginUpdated = computed(() => login.value?.updated || '—')
+const accountLabel = computed(() => {
+  const l = login.value
+  if (!l || !l.uid_tail) return '—'
+  const t = l.account_type === 'personal' ? '个人账号' : (l.account_type || '账号')
+  return t + ' · …' + l.uid_tail
+})
+function updateLogin() {
+  run('wbLogin', () => actions.wbLoginRefresh(true), '正在更新 WorkBuddy 登录信息…')
+}
 </script>
 
 <template>
@@ -163,6 +189,11 @@ function saveRefresh() {
               <span class="track"></span>
               <span>后台定时自动刷新积分（每 {{ refreshMin }} 分钟）</span>
             </label>
+            <label class="switch">
+              <input type="checkbox" :checked="settings.auto_login_update" @change="toggleSetting('auto_login_update', $event)" />
+              <span class="track"></span>
+              <span>自动更新登录信息（失效时自动刷新，登录态变化时自动同步）</span>
+            </label>
             <div class="field">
               <span class="field-label">自动刷新间隔</span>
               <input v-model="refreshInput" type="number" class="input sm" style="width: 86px" min="0.5" max="60" step="0.5" @change="saveRefresh" />
@@ -177,9 +208,51 @@ function saveRefresh() {
         </div>
       </div>
 
-      <div v-if="wb.status && wb.status.includes('过期')" class="hint error">
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">登录信息</div>
+          <div class="spacer"></div>
+          <span v-if="loginUpdating" class="chip violet"><span class="spinner" style="width:11px;height:11px;border-width:1.5px"></span>正在更新…</span>
+          <span class="chip" :class="loginStatus.cls">{{ loginStatus.text }}</span>
+        </div>
+        <div class="grid cols-2" style="gap: 0 24px">
+          <div class="info-list">
+            <div class="info-row"><span class="k">当前账号</span><span class="v">{{ accountLabel }}</span></div>
+            <div class="info-row"><span class="k">登录有效期</span><span class="v">{{ loginExpires }}</span></div>
+          </div>
+          <div class="info-list">
+            <div class="info-row"><span class="k">登录信息更新时间</span><span class="v">{{ loginUpdated }}</span></div>
+            <div class="info-row"><span class="k">自动更新登录信息</span><span class="v">{{ settings.auto_login_update ? '已开启' : '已关闭' }}</span></div>
+          </div>
+        </div>
+        <div class="row mt-16">
+          <button class="btn primary" :disabled="loginUpdating" @click="updateLogin">
+            <span v-if="loginUpdating" class="spinner"></span>更新登录信息
+          </button>
+          <button class="btn" :disabled="loginUpdating || loading || state.busy.wb" @click="refresh(true)">重新读取并刷新积分</button>
+        </div>
+        <div class="hint mt-16">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v.01M11 12h1v4h1"/></svg>
+          <div>
+            「更新登录信息」会重新读取 WorkBuddy 客户端的本地登录态；若令牌已过期或无法解密，会自动唤起 WorkBuddy 客户端刷新登录态并重试，成功后立即同步积分到设备。
+            开启「自动更新登录信息」后：登录失效时后台会自动尝试更新（间隔 ≥ 3 分钟）；登录态文件一旦更新（重新登录 / 客户端刷新令牌），控制台会自动重新同步，无需手动操作。
+          </div>
+        </div>
+      </div>
+
+      <div v-if="wb.status && (wb.status.includes('过期') || wb.status.includes('异常'))" class="hint error">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>
-        <div>WorkBuddy 登录态已过期或无法读取：请打开并登录 WorkBuddy 桌面端，然后点击“仅刷新状态”重试。</div>
+        <div>
+          <div>
+            {{ wb.status.includes('过期') ? 'WorkBuddy 登录态已过期或无法读取。' : 'WorkBuddy 客户端接口异常，积分暂时无法读取。' }}
+            点击「更新登录信息」会自动唤起 WorkBuddy 客户端刷新；若仍失败，请在 WorkBuddy 客户端重新登录，登录后控制台会自动同步。
+          </div>
+          <div class="row mt-8">
+            <button class="btn sm primary" :disabled="loginUpdating" @click="updateLogin">
+              <span v-if="loginUpdating" class="spinner"></span>更新登录信息
+            </button>
+          </div>
+        </div>
       </div>
     </template>
   </div>

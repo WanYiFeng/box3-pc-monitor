@@ -36,6 +36,7 @@ import re
 import select
 import socket
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -93,6 +94,10 @@ SAMPLE_RATE = 16000
 WB_STATUS_PATH = "/v2/billing/meter/checkin-activity-status"
 WB_CHECKIN_PATH = "/v2/billing/meter/daily-checkin"
 WB_SUMMARY_PATH = "/billing/meter/get-user-resource-summary"
+# Login state written by the WorkBuddy desktop client (same file wb_oracle reads)
+WB_AUTH_FILE = os.path.join(
+    os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local"),
+    "CodeBuddyExtension", "Data", "Public", "auth", "workbuddy-desktop.info")
 
 wb_oracle = None
 
@@ -661,9 +666,10 @@ class Sampler:
 # WorkBuddy credits + daily check-in (via the client's own runtime / oracle)
 # --------------------------------------------------------------------------
 class WbError(RuntimeError):
-    def __init__(self, msg, login=False):
+    def __init__(self, msg, login=False, detail=""):
         super().__init__(msg)
         self.login = login
+        self.detail = detail
 
 
 def _wb_already_checked(code, body):
@@ -691,13 +697,14 @@ def _wb_api(path, retries=1):
                 if i < retries:
                     time.sleep(2.0)
                     continue
-                raise WbError("网络错误")
+                raise WbError("网络错误", detail=str(e))
             login = False
             try:
                 login = wb_oracle.exit_code_for(e) == wb_oracle.EXIT_LOGIN
             except Exception:
                 pass
-            raise WbError("登录已过期" if login else "客户端异常", login=login)
+            raise WbError("登录已过期" if login else "客户端异常", login=login,
+                          detail="%s: %s" % (type(e).__name__, str(e)[:300]))
         if code >= 500 and i < retries:
             last = e_msg(code)
             time.sleep(2.0)
@@ -803,6 +810,166 @@ def wb_snapshot(do_checkin=True):
     }
 
 
+def wb_login_info():
+    """Non-secret summary of the local WorkBuddy login state (never exposes the token)."""
+    info = {
+        "path": WB_AUTH_FILE, "exists": False, "mtime": 0.0, "updated": "",
+        "stamp": "", "expires_at": 0, "remain_days": None, "expired": False,
+        "uid_tail": "", "account_type": "",
+    }
+    try:
+        st = os.stat(WB_AUTH_FILE)
+    except OSError:
+        return info
+    info["exists"] = True
+    info["mtime"] = round(st.st_mtime, 2)
+    info["updated"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime))
+    info["stamp"] = "%d:%d" % (int(st.st_mtime), st.st_size)
+    try:
+        with open(WB_AUTH_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+    except Exception:
+        return info
+    auth = d.get("auth") or {}
+    exp = auth.get("expiresAt")
+    if isinstance(exp, (int, float)) and exp > 0:
+        exp_s = exp / 1000.0 if exp > 1e11 else float(exp)
+        info["expires_at"] = int(exp_s)
+        info["remain_days"] = round((exp_s - time.time()) / 86400.0, 1)
+        info["expired"] = exp_s <= time.time()
+    acc = d.get("account") or {}
+    uid = str(acc.get("uid") or "")
+    info["uid_tail"] = uid[-6:]
+    info["account_type"] = str(acc.get("type") or "")
+    return info
+
+
+def wb_find_client_exe():
+    """Locate the WorkBuddy desktop launcher (used to refresh an expired login)."""
+    cands = []
+    for env in ("ProgramFiles", "ProgramFiles(x86)"):
+        pf = os.environ.get(env)
+        if pf:
+            cands.append(os.path.join(pf, "WorkBuddy", "WorkBuddy.exe"))
+    la = os.environ.get("LOCALAPPDATA")
+    if la:
+        cands.append(os.path.join(la, "Programs", "WorkBuddy", "WorkBuddy.exe"))
+    for c in cands:
+        if os.path.isfile(c):
+            return c
+    return ""
+
+
+def wb_client_running():
+    try:
+        for p in psutil.process_iter(["name"]):
+            n = (p.info.get("name") or "").lower()
+            if n in ("workbuddy-app.exe", "workbuddy.exe"):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def wb_start_client():
+    exe = wb_find_client_exe()
+    if not exe:
+        return False, "未找到 WorkBuddy 客户端（%s）" % (
+            os.path.join(os.environ.get("ProgramFiles", "C:\\Program Files"), "WorkBuddy", "WorkBuddy.exe"))
+    try:
+        flags = 0
+        if os.name == "nt":
+            flags = (getattr(subprocess, "DETACHED_PROCESS", 0)
+                     | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+        subprocess.Popen([exe], cwd=os.path.dirname(exe), stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         close_fds=True, creationflags=flags)
+        return True, "已启动 WorkBuddy 客户端"
+    except Exception as e:
+        return False, "启动 WorkBuddy 客户端失败: %s" % e
+
+
+def wb_login_probe():
+    """Can the local login state be decrypted right now? Returns (ok, detail)."""
+    if wb_oracle is None:
+        load_wb_oracle()
+    if wb_oracle is None or not hasattr(wb_oracle, "check"):
+        return False, "缺少客户端接口"
+    try:
+        chk = wb_oracle.check(here=WB_ORACLE_DIR, timeout=25)
+    except Exception as e:
+        return False, str(e) or type(e).__name__
+    return bool(chk.get("ok")), chk
+
+
+def wb_refresh_login(open_client=True, wait_s=30.0, log=None, should_stop=None):
+    """Refresh the WorkBuddy login state.
+
+    Re-reads the local login file via wb_oracle; if the token is expired or
+    cannot be decrypted, starts the WorkBuddy desktop client (which refreshes
+    the token on launch) and waits for the login file to change / become valid.
+
+    Returns {"ok": bool, "action": "valid|client_refresh|need_login", "detail": str}.
+    """
+    def say(msg):
+        if log is not None:
+            try:
+                log(msg)
+            except Exception:
+                pass
+
+    info0 = wb_login_info()
+    ok0, d0 = wb_login_probe()
+    if ok0 and info0.get("exists") and not info0.get("expired"):
+        remain = info0.get("remain_days")
+        return {"ok": True, "action": "valid",
+                "detail": "登录信息有效" + ("（剩余 %s 天）" % remain if remain is not None else "")}
+
+    why = "登录已过期" if info0.get("expired") else (
+        (d0 if isinstance(d0, str) and d0 else "登录态无法读取"))
+    say("登录信息需要更新：%s" % why)
+
+    if open_client:
+        if wb_client_running():
+            say("WorkBuddy 客户端已在运行，等待其刷新登录态…")
+        else:
+            ok, msg = wb_start_client()
+            say(msg)
+            if not ok:
+                pass
+        stamp0 = info0.get("stamp") or ""
+        t0 = time.time()
+        while time.time() - t0 < max(3.0, float(wait_s)):
+            if should_stop is not None and should_stop():
+                break
+            time.sleep(1.5)
+            info1 = wb_login_info()
+            stamp1 = info1.get("stamp") or ""
+            if info1.get("exists") and stamp1 and stamp1 != stamp0:
+                ok1, _ = wb_login_probe()
+                if ok1 and not info1.get("expired"):
+                    remain1 = info1.get("remain_days")
+                    return {"ok": True, "action": "client_refresh",
+                            "detail": "登录信息已更新（%s%s）" % (
+                                info1.get("updated"),
+                                "，剩余 %s 天" % remain1 if remain1 is not None else "")}
+                stamp0 = stamp1
+        info2 = wb_login_info()
+        ok2, _ = wb_login_probe()
+        if ok2 and info2.get("exists") and not info2.get("expired"):
+            return {"ok": True, "action": "client_refresh", "detail": "登录信息已刷新"}
+
+    info = wb_login_info()
+    if not info.get("exists"):
+        return {"ok": False, "action": "need_login",
+                "detail": "未找到登录态文件，请打开 WorkBuddy 客户端登录"}
+    if info.get("expired"):
+        return {"ok": False, "action": "need_login",
+                "detail": "登录已过期，请在 WorkBuddy 客户端重新登录"}
+    return {"ok": False, "action": "need_login",
+            "detail": "登录态无法读取，请在 WorkBuddy 客户端重新登录"}
+
+
 class WbWorker:
     """Serialises WB snapshot requests; runs subprocess oracle calls off the UI loop."""
 
@@ -832,7 +999,7 @@ class WbWorker:
             except Exception as e:
                 snap = _wb_err_snapshot("登录已过期" if getattr(e, "login", False) else
                                         (str(e) or "查询失败")[:16])
-                log("WorkBuddy 查询失败: %s" % e)
+                log("WorkBuddy 查询失败: %s%s" % (e, (" · " + e.detail) if getattr(e, "detail", "") else ""))
             self.last = snap
             if self.on_result is not None:
                 try:

@@ -207,6 +207,49 @@ def _bring_to_front(hwnd):
         pass
 
 
+def _close_window(hwnd):
+    """Ask a console window to close (fallback: hide it)."""
+    try:
+        import win32gui
+        import win32con
+        win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
+    except Exception:
+        try:
+            import win32gui
+            import win32con
+            win32gui.ShowWindow(hwnd, win32con.SW_HIDE)
+        except Exception:
+            pass
+
+
+def focus_existing_console():
+    """Reuse the console window if one already exists.
+
+    Keeps a single window: the first visible one (or the first one found),
+    brings it to the front and closes every other console window so stale
+    duplicates from earlier runs never pile up on the taskbar. Returns True
+    when an existing window was found and focused.
+    """
+    if not IS_WIN:
+        return False
+    try:
+        import win32gui
+    except Exception:
+        return False
+    with _win_lock:
+        all_wins = _enum_app_windows()
+        if not all_wins:
+            return False
+        visible = [h for h in all_wins if win32gui.IsWindowVisible(h)]
+        keep = visible[0] if visible else all_wins[0]
+        for h in all_wins:
+            if h != keep:
+                _close_window(h)
+        _bring_to_front(keep)
+        _hidden_windows[:] = []
+        return True
+
+
 def show_console():
     """Restore the hidden console window; open one only when none exists.
 
@@ -214,28 +257,17 @@ def show_console():
     ``SW_HIDE``) is reused; a new window is spawned only when there is none,
     and repeated calls while that window is still starting are debounced so
     clicking the tray icon several times never stacks duplicate windows.
+    Extra windows left over from earlier launches are closed, not just hidden.
     """
     global _last_open_ts
     if not IS_WIN:
         return 0
     try:
         import win32gui
-        import win32con
     except Exception:
         return 0
     with _win_lock:
-        all_wins = _enum_app_windows()
-        if all_wins:
-            visible = [h for h in all_wins if win32gui.IsWindowVisible(h)]
-            keep = visible[0] if visible else all_wins[0]
-            for h in all_wins:
-                if h != keep:
-                    try:
-                        win32gui.ShowWindow(h, win32con.SW_HIDE)
-                    except Exception:
-                        pass
-            _bring_to_front(keep)
-            _hidden_windows[:] = []
+        if focus_existing_console():
             return 1
         now = time.time()
         if now - _last_open_ts < OPEN_DEBOUNCE:

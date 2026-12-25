@@ -1224,6 +1224,37 @@ def inject_to_workbuddy(text, auto_send=True, new_chat=False):
         time.sleep(0.25)
 
 
+class _PausedPort:
+    """Serial-port proxy handed to raw ``SHOT`` reads while the reader thread is parked.
+
+    Writes take the link's write lock per call (instead of holding it for the whole
+    screenshot), so the telemetry loop can keep sending JSON between screenshot
+    chunks without stalling.  Reads and attribute access (``timeout``,
+    ``reset_input_buffer``, ``in_waiting`` ...) pass straight through to the port.
+    """
+
+    def __init__(self, ser, lock):
+        object.__setattr__(self, "_ser", ser)
+        object.__setattr__(self, "_lock", lock)
+
+    def write(self, data):
+        with self._lock:
+            return self._ser.write(data)
+
+    def flush(self):
+        with self._lock:
+            return self._ser.flush()
+
+    def __getattr__(self, name):
+        return getattr(object.__getattribute__(self, "_ser"), name)
+
+    def __setattr__(self, name, value):
+        if name in ("_ser", "_lock"):
+            object.__setattr__(self, name, value)
+        else:
+            setattr(object.__getattribute__(self, "_ser"), name, value)
+
+
 # --------------------------------------------------------------------------
 # device link (USB serial or WiFi TCP) with background reader + event queue
 # --------------------------------------------------------------------------
@@ -1241,6 +1272,8 @@ class Link:
         self.on_event = on_event or (lambda ev, pl: None)
         self.ser = None
         self.failed = False
+        self.last_error = ""              # 最近一次读线程异常原因（供重连日志）
+        self.last_rx_ts = 0.0             # 最近一次从设备收到字节的时间（链路看门狗）
         self._wlock = threading.Lock()
         self._running = False
         self._thread = None
@@ -1270,6 +1303,8 @@ class Link:
         else:
             self.ser = open_port(self.port, timeout=timeout)
         self.failed = False
+        self.last_error = ""
+        self.last_rx_ts = time.time()
         self._linebuf = bytearray()
         self._audio_remaining = 0
         self._ver = None
@@ -1296,6 +1331,13 @@ class Link:
                 pass
 
     def send(self, data):
+        # During a raw SHOT read only telemetry JSON may go out: the firmware does
+        # not answer telemetry, whereas PING/WIFI/... replies would land next to
+        # (or inside) the binary frame and desync it.  Wait for the shot to end.
+        if self._pause_req.is_set() and not bytes(data).lstrip().startswith(b"{"):
+            deadline = time.time() + 6.0
+            while self._pause_req.is_set() and time.time() < deadline:
+                time.sleep(0.01)
         ser = self.ser
         if ser is None:
             raise IOError("port closed")
@@ -1359,11 +1401,25 @@ class Link:
 
     @contextlib.contextmanager
     def paused(self):
-        """Park the reader thread so a raw request/response (SHOT) can use the port."""
+        """Park the reader thread and hold the write lock so a raw request/response
+        (SHOT) owns the port exclusively.
+
+        NOTE: clear ``_paused`` *before* raising ``_pause_req``.  It is only cleared
+        by the reader thread, so a stale "set" from the previous pause would let us
+        yield immediately while the reader is still reading -> both threads would
+        steal bytes from the same stream (corrupted SHOT frame / stalled link).
+        """
+        self._paused.clear()
         self._pause_req.set()
-        self._paused.wait(timeout=1.5)
+        if not self._paused.wait(timeout=1.5):
+            self._pause_req.clear()
+            raise IOError("等待设备读取线程暂停超时")
         try:
-            yield self.ser
+            # Do NOT hold _wlock across the whole screenshot: a write lock held for
+            # ~2s (WiFi frame) blocked telemetry JSON and produced 2.3s gaps.  The
+            # proxy locks each write individually; Link.send() lets telemetry JSON
+            # through and gates every other command until the shot finishes.
+            yield _PausedPort(self.ser, self._wlock)
         finally:
             self._pause_req.clear()
 
@@ -1380,11 +1436,13 @@ class Link:
             try:
                 n = ser.in_waiting
                 data = ser.read(n if n > 0 else 1)
-            except Exception:
+            except Exception as e:
+                self.last_error = "%s: %s" % (type(e).__name__, e)
                 self.failed = True
                 break
             if not data:
                 continue
+            self.last_rx_ts = time.time()
             try:
                 self._feed(data)
             except Exception:
@@ -1556,53 +1614,74 @@ class VoiceWorker:
 # --------------------------------------------------------------------------
 # screenshot
 # --------------------------------------------------------------------------
-def take_screenshot(ser, path):
-    """Ask the firmware for its framebuffer, save it as PNG, return (w, h)."""
+class ScreenshotError(RuntimeError):
+    """Firmware screenshot request failed.
+
+    desync=True: the SHOT frame had already started when the stream broke off,
+    so the line protocol is misaligned and the link should be reconnected.
+    """
+
+    def __init__(self, msg, desync=False):
+        RuntimeError.__init__(self, msg)
+        self.desync = bool(desync)
+
+
+def take_screenshot(ser, path, header_timeout=2.5, data_timeout=3.0, idle_timeout=1.5):
+    """Ask the firmware for its framebuffer, save it as PNG, return (w, h).
+
+    All waits are bounded (header 2.5s, whole frame 3s, 1.5s idle): the caller
+    holds the raw link while this runs, so a silent device must never stall the
+    telemetry stream long enough to trip the firmware's link timeout.
+    """
     old_timeout = ser.timeout
-    ser.timeout = 0.05
-    ser.reset_input_buffer()
-    ser.write(b"SHOT\n")
-    ser.flush()
+    try:
+        ser.timeout = 0.05
+        ser.reset_input_buffer()
+        ser.write(b"SHOT\n")
+        ser.flush()
 
-    buf = b""
-    header = None
-    deadline = time.time() + 10.0
-    while time.time() < deadline and header is None:
-        chunk = ser.read(ser.in_waiting or 1)
-        if not chunk:
-            continue
-        buf += chunk
-        while b"\n" in buf:
-            line, rest = buf.split(b"\n", 1)
-            idx = line.find(b"SHOT ")
-            if idx >= 0:
-                parts = line[idx:].strip().split()
-                if len(parts) == 4:
-                    header = tuple(int(x) for x in parts[1:4])
-                    buf = rest
-                    break
-            buf = rest
+        buf = b""
+        header = None
+        deadline = time.time() + float(header_timeout)
+        while time.time() < deadline and header is None:
+            chunk = ser.read(ser.in_waiting or 1)
+            if not chunk:
+                continue
+            buf += chunk
+            while b"\n" in buf:
+                line, rest = buf.split(b"\n", 1)
+                idx = line.find(b"SHOT ")
+                if idx >= 0:
+                    parts = line[idx:].strip().split()
+                    if len(parts) == 4:
+                        header = tuple(int(x) for x in parts[1:4])
+                        buf = rest
+                        break
+                buf = rest
 
-    if header is None:
-        ser.timeout = old_timeout
-        raise RuntimeError("设备没有返回截图头（设备是否已连接？固件是否已烧录？）")
-    w, h, nbytes = header
-    if w * h * 2 != nbytes:
-        ser.timeout = old_timeout
-        raise RuntimeError("截图头异常: %r" % (header,))
+        if header is None:
+            raise ScreenshotError("设备没有返回截图头（设备是否已连接？固件是否已烧录？）")
+        w, h, nbytes = header
+        if w <= 0 or h <= 0 or w * h * 2 != nbytes or nbytes > 4 * 1024 * 1024:
+            raise ScreenshotError("截图头异常: %r" % (header,), desync=True)
 
-    data = buf[:nbytes]
-    ser.timeout = 0.5
-    last = time.time()
-    while len(data) < nbytes and time.time() < deadline and time.time() - last < 3.0:
-        need = min(16384, nbytes - len(data))
-        chunk = ser.read(need)
-        if chunk:
-            data += chunk
-            last = time.time()
-    ser.timeout = old_timeout
-    if len(data) != nbytes:
-        raise RuntimeError("截图数据不完整: %d/%d 字节" % (len(data), nbytes))
+        data = buf[:nbytes]
+        ser.timeout = 0.2
+        last = time.time()
+        end = time.time() + float(data_timeout)
+        while len(data) < nbytes and time.time() < end and time.time() - last < float(idle_timeout):
+            need = min(16384, nbytes - len(data))
+            chunk = ser.read(need)
+            if chunk:
+                data += chunk
+                last = time.time()
+        if len(data) != nbytes:
+            raise ScreenshotError("截图数据不完整: %d/%d 字节" % (len(data), nbytes), desync=True)
+    finally:
+        try:
+            ser.timeout = old_timeout
+        except Exception:
+            pass
 
     from PIL import Image
     vals = struct.unpack("<%dH" % (w * h), data)

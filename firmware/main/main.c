@@ -56,7 +56,7 @@
 #include "ble_prov.h"
 
 #define RX_LINE_MAX 2048    /* telemetry JSON now carries a "disks" array */
-#define LINK_TIMEOUT_US (3500 * 1000)
+#define LINK_TIMEOUT_US (6000 * 1000)  /* no line at all from the PC for 6 s -> wait screen */
 #define REC_FRAME 1600          /* 100 ms @ 16 kHz mono = 3200 bytes */
 #define REC_MAX_SECONDS 60      /* longest single voice recording; auto-stops here */
 #define VTEXT_MAX 128
@@ -385,18 +385,23 @@ static void shot_task(void *arg)
     for (;;) {
         if (xSemaphoreTake(s_shot_sem, portMAX_DELAY) != pdTRUE) continue;
         if (!s_shot_buf) continue;
-        /* never interleave a 153 KB burst with live voice streaming */
-        int waited = 0;
-        while (s_voice_state == UI_VOICE_LISTENING && waited < 1500) {
-            vTaskDelay(pdMS_TO_TICKS(20));
-            waited += 20;
-        }
+        /* never interleave a 153 KB burst with live voice streaming: drop the
+         * request instead of stalling and then corrupting the audio stream */
+        if (s_voice_state == UI_VOICE_LISTENING) continue;
         send_screenshot(s_shot_buf);
     }
 }
 
 static void handle_line(char *line)
 {
+    /* Any line from the PC proves the console is still alive: PING / WIFI /
+     * PAGE ... keep the link connected between telemetry frames (a paused
+     * stream or a slow screenshot must not make the device show "等待电脑连接"). */
+    int64_t now_us = esp_timer_get_time();
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_last_rx_us = now_us;
+    xSemaphoreGive(s_lock);
+
     if (strncmp(line, "PING", 4) == 0) {
         const esp_app_desc_t *app = esp_app_get_description();
         net_status_t ns;

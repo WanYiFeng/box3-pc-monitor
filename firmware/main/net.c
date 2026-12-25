@@ -372,7 +372,7 @@ bool net_client_connected(void)
 void net_send(const void *data, size_t len)
 {
     if (!data || len == 0) return;
-    if (xSemaphoreTake(s_tx_lock, pdMS_TO_TICKS(300)) != pdTRUE) return;
+    if (xSemaphoreTake(s_tx_lock, pdMS_TO_TICKS(1000)) != pdTRUE) return;
     int fd = s_client_fd;
     if (fd < 0 || s_tcp_dead) {
         xSemaphoreGive(s_tx_lock);
@@ -380,20 +380,24 @@ void net_send(const void *data, size_t len)
     }
     const uint8_t *p = (const uint8_t *)data;
     size_t off = 0;
-    int stalls = 0;
+    TickType_t last_progress = xTaskGetTickCount();
     while (off < len) {
         int n = send(fd, p + off, len - off, 0);
         if (n > 0) {
             off += (size_t)n;
-            stalls = 0;
+            last_progress = xTaskGetTickCount();
             continue;
         }
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
-            if (++stalls > 6) {
+            /* TCP window / lwIP send buffer momentarily full (a 150 KB SHOT
+             * frame over WiFi hits this constantly).  Retry for ~1.2 s of
+             * zero progress instead of giving up after 60 ms, which used to
+             * truncate the frame and close the client connection ("断链"). */
+            if ((xTaskGetTickCount() - last_progress) > pdMS_TO_TICKS(1200)) {
                 s_tcp_dead = true;
                 break;
             }
-            vTaskDelay(pdMS_TO_TICKS(10));
+            vTaskDelay(pdMS_TO_TICKS(2));
             continue;
         }
         s_tcp_dead = true;

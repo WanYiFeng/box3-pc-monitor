@@ -1,3 +1,3 @@
 cmake_minimum_required(VERSION 3.16)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-project(box3_pc_monitor VERSION 1.5.16)
+project(box3_pc_monitor VERSION 1.5.17)

@@ -18,7 +18,7 @@
 - **非官方声明**：本项目是个人开源项目，与 WorkBuddy 官方无关；涉及 WorkBuddy 的积分 / 签到 / 语音注入均通过本机已登录的桌面客户端完成，所用接口并非官方公开 API，客户端升级后可能失效或需要自行调整 `pc/wb_oracle/main.js`。相关名称与商标归其权利人所有。
 - **第三方**：内置离线语音模型、ESP-IDF、Vue/Electron、sherpa-onnx、esptool 等各自遵守原许可证，见文末「第三方组件与致谢」。
 
-设备端（全中文 UI，当前固件版本 **v1.5.16**）：
+设备端（全中文 UI，当前固件版本 **v1.5.17**）：
 
 0. **硬盘（负一屏）**：位于电脑监控**左侧**，在电脑监控页**向右滑**（或点顶栏最左的粉色小条）即可进入。**每屏显示 5 块硬盘**。每行卡片高 39 px：左侧两行是**大号字**的「卷名 + 使用率」（17 px，≥75% 琥珀、≥90% 红色）和已用/总容量（13 px）；右侧在卡片高度方向居中显示实时**读取 / 写入速度**（`读` 绿、`写` 粉，速度数值 17 px 大号数字 + 紧凑单位）。卡片底色随占用比例向右填充。硬盘超过 5 块时**上下滑动翻页**（标题显示 `硬盘 1/2`，右侧滚动条指示位置）。
 1. **电脑监控**：顶部显示下载 / 上传网速，下方四张卡片显示处理器、显卡、内存、显存占用；右上角以三个图标显示 WiFi / 串口 / 服务状态。
@@ -195,7 +195,7 @@ git push origin main v1.6.0
 - 在控制台「无线网络」页（或概览页）切换连接方式；也可以直接点「发现设备」→ 选中一台 →「经 WiFi 连接」，或手动输入设备 IP。
 - **串口和 WiFi 使用完全相同的按行协议**，设备会自动把回复发给最近活跃的那条链路。
 - 设备 **同一时刻只保留一个 TCP 客户端**：新的客户端连上会替换掉旧的（控制台开着时再用 `pcmon.py --wifi` 连会互相挤掉对方，属于预期行为）。
-- 设备只有**持续收到电脑端监控数据**才认为“已连接”（3.5 s 超时），否则回到等待页。等待页会显示当前 WiFi 名称与 IP，并提示打开控制台。
+- 设备只要**持续收到电脑端任意一行协议数据**（遥测 JSON，或 PING / WIFI / 翻页 / 截图请求等）就认为仍“已连接”，**6 秒内一行都没收到**才回到等待页（v1.5.17 起；此前仅统计遥测 JSON 且超时 3.5 秒，控制台暂停推送或截图卡顿时容易误判断链）。等待页会显示当前 WiFi 名称与 IP，并提示打开控制台。
 
 ### 为什么设备一直提示“等待电脑连接”？
 
@@ -206,6 +206,7 @@ git push origin main v1.6.0
    - **“等待电脑连接 / WiFi xxx / IP x.x.x.x / 请打开电脑端 BOX3 控制台”**：设备已联网，缺的是电脑端在推送数据 —— 检查控制台是否在运行、连接方式是否为「自动/仅 WiFi」、电脑与设备是否在同一网段。
 3. 控制台「设备概览」的连接与设备信息会显示当前链路（`WiFi 局域网 TCP 8266` 或 `USB 串口 COMx`）、`tr=usb|tcp` 徽标、设备 IP 与 WiFi 信号；「运行日志」会记录连接 / 重连 / 失败原因。
 4. 确认推送开关（电脑监控页）没有被手动关闭。
+5. 运行日志除显示在控制台「运行日志」外，还会追加到 `%LOCALAPPDATA%\BOX3Console\console.log`（超过 1 MB 轮转为 `.1`），偶发断链后可直接翻文件看「设备连接已断开（原因）/ 设备 N 秒无响应 / 截图数据中断」等记录。
 
 ### 设备端 WiFi 配网（屏幕操作）
 
@@ -478,7 +479,7 @@ box3-pc-monitor/
 ├─ .gitignore / .gitattributes     忽略规则 / LFS 与大文件声明
 ├─ .github/                       Issue 模板 + Actions 发布流水线（workflows/release.yml，打 tag 自动出 Release）
 ├─ README.md                      本文档
-├─ firmware/                      ESP-IDF 工程 (v6.1, esp32s3, 固件版本 1.5.16)
+├─ firmware/                      ESP-IDF 工程 (v6.1, esp32s3, 固件版本 1.5.17)
 │  ├─ main/
 │  │  ├─ main.c                   统一行协议(USB CDC + TCP)、PING/VER/WIFI/SHOT/PAGE/KEY/TAP…；RX/UI/AUDIO/INPUT/SHOT 任务 + 事件队列
 │  │  ├─ net.c / net.h            WiFi STA（NVS 凭据、自动重连、扫描）+ TCP 8266 服务端 + UDP 8267 发现
@@ -490,7 +491,7 @@ box3-pc-monitor/
 │  │  └─ CMakeLists.txt
 │  ├─ tools/gen_fonts*.py         字库生成脚本
 │  ├─ partitions.csv / sdkconfig.defaults
-│  └─ CMakeLists.txt              project(box3_pc_monitor VERSION 1.5.16)
+│  └─ CMakeLists.txt              project(box3_pc_monitor VERSION 1.5.17)
 ├─ pc/
 │  ├─ box3_hub_gui.py             控制台后端：USB/WiFi 链路 + 监控/语音/积分/探索/蓝牙配网/烧录 + 静态站点 + 托盘/自启 API
 │  ├─ desktop.py                  系统托盘图标、HKCU 开机自启、应用窗口隐藏/恢复、关闭到托盘监视、显示器电源控制
@@ -558,7 +559,7 @@ box3-pc-monitor/
 
 | 消息 | 说明 |
 | --- | --- |
-| `PING\n` | 板子回 `PONG fw=1.5.16 board=1 alloc=1 mic=1 codec=0x40 page=0 heap=… psram=… wifi=connected ip=192.168.100.118 rssi=-51 ble=BOX3-BDFC bleerr=0 tr=usb\|tcp sleep=0\|1`；`page` 为当前页 0 监控 / 1 语音 / 2 积分 / 3 无线网络 / 4 硬盘；`tr` 为本次回复走的链路；`sleep` 为背光是否已关闭（v1.5.16+） |
+| `PING\n` | 板子回 `PONG fw=1.5.17 board=1 alloc=1 mic=1 codec=0x40 page=0 heap=… psram=… wifi=connected ip=192.168.100.118 rssi=-51 ble=BOX3-BDFC bleerr=0 tr=usb\|tcp sleep=0\|1`；`page` 为当前页 0 监控 / 1 语音 / 2 积分 / 3 无线网络 / 4 硬盘；`tr` 为本次回复走的链路；`sleep` 为背光是否已关闭（v1.5.16+） |
 | `VER\n` | 板子回 `VER fw=1.5.12 project=box3_pc_monitor date=Dec_22_2026 time=18_xx_xx idf=v6.1 keys=K0:NEXT,K1:VOICE,K2:PREV net=wifi+ble` |
 | `SHOT\n` | 板子回 `SHOT 320 240 153600\n` + 153600 字节 RGB565 小端帧缓冲（行优先） |
 | `WIFI\n` | 板子回 `WIFI state=noconf\|connecting\|connected\|failed ip=0.0.0.0 rssi=0 scan=0\|1 ble=BOX3-BDFC has=0\|1 ap=12 rsn=0 ssid=<剩余整行>`（**`ssid` 必须是最后一个字段**，可含空格与 UTF-8） |
@@ -625,6 +626,7 @@ box3-pc-monitor/
 
 ## 版本记录
 
+- **v1.5.4**（控制台）+ **v1.5.17**（固件，**2026-12-25**）：**修复偶发“断链”（设备回到「等待电脑连接」/ 控制台链路闪断）**。排查发现原实现把“链路存活”和“遥测帧到达”绑死，几处会把瞬时卡顿放大成断链：① 设备端只认遥测 JSON 才刷新在线时间且超时仅 3.5 s，而控制台 `PING` 每 2.5 s 一次、`WIFI` 每 2 s 一次——只要主循环被任何操作占住 >1 s，或用户暂停推送 / 把采样间隔调到 3.5 s 以上，设备立刻切等待页（还会打断录音、重发 `WB_REQ`）。固件改为 `handle_line()` 入口对**任意一行**协议数据刷新活跃时间，`LINK_TIMEOUT_US` 3500→6000 ms；`shot_task` 在录音期间不再等 1.5 s 后硬发（会与 `AUDIO` 帧交错污染语音流），改为直接丢弃本次截图请求。另外修复 WiFi TCP 的 `net_send()`：lwIP 发送缓冲满（`EAGAIN`）时原来只重试 6×10 ms（60 ms）就置 `s_tcp_dead` 关连接，WiFi 稍有抖动（如 150 KB 截图帧发送中）画面就被截断（实测出现过 `截图数据不完整: 149760/153600 字节` 并触发重连）；现改为按「连续 1.2 s 无进展」才判死，发送锁等待 300→1000 ms，15 次连续手动截图 + 32 秒高频自动截图零断链。② 控制台自动预览/手动截图原来在 Hub 主循环里同步执行 `take_screenshot()`（旧实现最长可阻塞 10 s，期间遥测断流 → 设备超时），且 `paused()` 存在竞态：暂停标志 `_paused` 可能残留上一次的 set 值，导致直读线程还没真正停稳就开始读串口，读线程与截图线程互抢字节、半帧像素又被当成行协议解析。现改为**截图放后台线程**（`request_shot` + `_shot_busy`），遥测推送不再被阻塞；`paused()` 先清 `_paused` 再置 `_pause_req`，1.5 s 未停稳直接报错；截图期间不再整段持有写锁，而是把带写锁的端口代理 `_PausedPort` 交给 `take_screenshot()`（每次写操作单独加锁）：**遥测 JSON 可继续每秒写入**（固件不回应遥测，不会污染 SHOT 帧），而 `Link.send()` 会把 `PING`/`WIFI`/翻页等会产生回包的命令挡到截图结束（`Hub.run` 在 `_shot_busy` 时也跳过 `WIFI`/`PING`/命令队列），避免回包插进二进制帧；40 秒实测遥测最大间隔从 2.31 s 降到 **0.62 s**（自动 + 手动每 2 秒一次截图）；`take_screenshot()` 改为有界等待（截图头 2.5 s、整帧 3 s、静默 1.5 s）并新增 `ScreenshotError.desync`：收到截图头后断流视为协议失步，置 `link.failed` 触发干净重连，只超时没帧则仅记日志。③ 新增链路看门狗：控制台每 2.5 s 发 `PING`，读线程记录 `last_rx_ts`（收到任意字节即刷新）与 `last_error`（读线程异常原因），**8 s 无任何字节**判定静默断开并重连，日志明确写「设备连接已断开（原因），正在重连… / 设备 N 秒无响应…」；`_mark_disc` 之前读线程挂掉不记日志的问题一并修复。④ 兼容旧固件：采样间隔设置 > 2 s 时控制台每 2 s 补发上一帧遥测保活（不重新采样）；写入失败日志改为通用的「链路写入失败」。⑤ 运行日志落盘 `%LOCALAPPDATA%\BOX3Console\console.log`（1 MB 轮转），便于回溯偶发问题。实测：控制台 v1.5.4 连接 COM11 稳定，遥测间隔最大 0.83 s，自动/手动截图后无断链闪烁；固件 v1.5.17 编译烧录后 `PONG/VER fw=1.5.17`，暂停推送只发 PING 设备也保持在线。
 - **v1.5.3**（控制台，**2026-12-24**）：**WorkBuddy 登录信息自动更新/自动同步 + 控制台窗口去重 + 失败原因细化**。① 修复「积分签到」页偶发停在“登录已过期/暂无积分数据”后无法自愈的问题：`pcmon.py` 新增 `wb_login_info()`（只读展示账号尾号、登录有效期、剩余天数、登录态文件更新时间，不接触 token）、`wb_login_probe()`（`wb_oracle` 的 `check` 模式，仅验证登录态能否解密，不发网络请求）、`wb_refresh_login()`（重新读取登录态；若失效/过期则唤起 WorkBuddy 客户端 `WorkBuddy.exe` 刷新令牌并等待登录态文件更新，最长 30 秒）。② `box3_hub_gui.py`：新增 `auto_login_update` 设置（默认开启）、后台登录态文件监听线程（3 秒轮询，文件变化即自动重新同步积分并推给设备）、积分失败且属登录问题时自动触发一次登录信息更新（冷却 180 秒）；新增 `GET /api/wb/login`、`POST /api/wb/login/refresh`；`/api/state` 增加 `wb_login`、`wb_login_updating`、`/api/wb/login` 返回客户端运行状态；`WbError` 带 `detail`，日志输出真实原因（如 oracle 退出码）；`wb_oracle` 非 0 退出码细分（3=登录态、4=网络、其它=运行时异常）并在 `_fail_nonzero` 中带上退出码与 stdout/stderr 摘要，环境类错误不再误报「登录已过期」。③ 前端 `WbTab.vue` 新增「登录信息」卡片（账号、登录有效期与剩余天数、登录信息更新时间、状态标签、「更新登录信息」按钮、更新中指示）与「自动更新登录信息」开关，红/橙提示条更新并附「更新登录信息」快捷按钮；`store.js` 新增 `wbLoginRefresh` / `wbLoginInfo`。④ 修复「打开一堆窗口」：`desktop.py` 新增 `focus_existing_console()`（找到已有控制台窗口则置前，残留的重复/黑屏窗口用 `WM_CLOSE` 关闭），`show_console()` 与 `open_app_window()` 统一改为**复用唯一窗口**，不再每次启动或唤回都新开浏览器窗口。⑤ 重新打包 `dist/BOX3Console.exe`（≈119.5 MB，LFS）。实测：登录信息卡片实时显示「个人账号 · …3eff09 / 有效期 2027-01-11（剩余 18 天）」；点击「更新登录信息」日志 `正在更新 WorkBuddy 登录信息… → 登录信息有效（剩余 18.0 天）→ 重新查询积分`；改写登录态文件（内容不变仅 mtime 变化）触发 `检测到 WorkBuddy 登录信息已更新，自动重新同步积分` 并成功刷新余额；模拟登录态缺失时提示 `未找到登录态文件，请打开 WorkBuddy 客户端登录`；窗口清理后仅保留 1 个控制台窗口。
 - **v1.5.2**（控制台，**2026-12-23**）：**开机自启完全静默，不弹出客户端窗口**。① 新增 `--silent` 启动参数：不打开控制台窗口、不弹任何提示；以 `--silent` 启动时若检测到已有实例只静默退出（不再唤回旧窗口）。② 开机自启命令改为 `"<EXE>" --tray --no-browser --silent`（`pc/desktop.py` 的 `app_command()`），登录后只驻留系统托盘。③ 兜底：若 Windows「重启应用」/ 启动快捷方式在登录后 2 分钟内拉起进程且未带 `--silent`，只要注册表自启项已开启，也自动按静默启动处理（`_early_logon()` 检测 explorer.exe 启动时间），日志记「检测到登录后自动启动：静默驻留托盘，不弹出控制台窗口」；手动双击 EXE（无参数）仍会唤出已有窗口。④ 概览页「桌面与开机自启」卡片文案同步为 `--tray --no-browser --silent`。实测（桌面 EXE）：按自启命令启动 3.8 秒就绪、全程无任何控制台/浏览器窗口（`Chrome --app` 进程数 0）、托盘图标正常；点托盘图标与再次双击 EXE 仍能正常唤出唯一窗口。
 - **v1.5.1**（控制台，**2026-12-23**）：**修复托盘唤回 / 重复开窗 + 设备概览页开机自启开关**。① 单实例（`box3_hub_gui.py`）：用 Windows 命名互斥量 `Local\BOX3Console.SingleInstance` 防止重复启动，启动成功后把端口写入数据目录 `hub.port`；再次双击 EXE 时读取该端口 `POST /api/tray {"action":"show"}` 唤回已有窗口后退出（不再出现双服务抢 8765、双托盘图标、越开越多窗口）；新增 `--multi` / `BOX3_ALLOW_MULTI=1` 供调试并行。② 托盘与窗口（`desktop.py`）：`_enum_app_windows()` 只认标题以 `BOX3 桌面助手` 开头的 Chrome/Electron 窗口（修复误把标题含 BOX3 的普通浏览器窗口当成控制台、甚至一起隐藏）；`show_console()` 改为**优先恢复隐藏/最小化的已有窗口**（不论是否由当前进程隐藏），加锁 + 4 秒防抖，短时间内多次点击只打开一个窗口；`_bring_to_front()` 用 `AttachThreadInput` + `ShowWindow(SW_SHOW/SW_RESTORE)` + `BringWindowToTop` + `SetForegroundWindow` 保证窗口回到前台；`hide_console()` 同样加锁。③ 前端 `OverviewTab.vue` 新增「桌面与开机自启」卡片：开机自启开关（调用 `/api/autostart`，实时读回状态并提示）、系统托盘状态、当前启动命令；`style.css` 配套样式；并更新概览截图 `22_pc_overview_wifi.png`（现为 v1.5.1 界面，含自启开关）。④ 实测（桌面 EXE）：「二次启动」4.6 s 内退出并唤回原窗口、进程数不变；托盘左键模拟（`WM_NOTIFY/WM_LBUTTONUP`）可唤回隐藏窗口，连点 5 次仍只有 1 个可见窗口；关闭窗口后点托盘只重开 1 个窗口，连点 6 次不重复；`/api/autostart` 开/关读写注册表正常并恢复关闭；设备 WiFi fw 1.5.16 在线。⑤ 打印文件同步：`print/01_bracket_body.3mf`、`02_sliding_jaw.3mf`、`03_thumbscrew.3mf` 更新为最新 SolidWorks 导出版（造型姿态），新增 `print/BOX3_MonitorMount_ALL.3mf`（三件装配体整包，供装配参考）。

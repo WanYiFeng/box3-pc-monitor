@@ -94,8 +94,10 @@ GUI_DIR = os.path.join(HERE, "gui")
 DIST_DIR = os.path.join(GUI_DIR, "dist")
 UPLOAD_DIR = os.path.join(CACHE_DIR, "uploads")
 PREVIEW_PNG = os.path.join(CACHE_DIR, "preview.png")
-APP_VERSION = "1.5.3"
+APP_VERSION = "1.5.4"
 SCREEN_CONFIG = os.path.join(DATA_DIR, "screen_schedule.json")
+CONSOLE_LOG = os.path.join(DATA_DIR, "console.log")   # 运行日志落盘，便于回溯偶发断链
+CONSOLE_LOG_MAX = 1024 * 1024
 MIN_SLEEP_FW = "1.5.16"     # first firmware with the SLEEP / SLEEP_STATE protocol
 
 for _d in (CACHE_DIR, UPLOAD_DIR, pm.RECORDINGS_DIR):
@@ -287,14 +289,30 @@ class AppState:
         }
 
     def log(self, msg, level="info"):
+        t = time.strftime("%H:%M:%S")
         with self.lock:
             self.logs.append({
                 "seq": self.log_seq,
-                "t": time.strftime("%H:%M:%S"),
+                "t": t,
                 "msg": str(msg)[:600],
                 "level": level,
             })
             self.log_seq += 1
+        _append_log_file("%s [%s] %s" % (time.strftime("%m-%d"), t, str(msg)[:600]))
+
+
+def _append_log_file(line):
+    """Append one line to DATA_DIR/console.log (rotated at ~1 MB); best effort."""
+    try:
+        if os.path.exists(CONSOLE_LOG) and os.path.getsize(CONSOLE_LOG) > CONSOLE_LOG_MAX:
+            try:
+                os.replace(CONSOLE_LOG, CONSOLE_LOG + ".1")
+            except OSError:
+                pass
+        with open(CONSOLE_LOG, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except Exception:
+        pass
 
 
 STATE = AppState()
@@ -398,6 +416,8 @@ class Hub(threading.Thread):
         self._wb_login_busy = False     # a login-refresh cycle is running
         self._wb_login_stamp = None     # last seen WorkBuddy auth-file stamp
         self._wb_login_last_auto = 0.0  # cooldown for auto login refresh
+        self._last_payload = None       # last telemetry payload (keepalive resend)
+        self._last_ka = 0.0
 
         self.voice.on_text = self._on_voice_text
         self.voice.on_state = self._on_voice_state
@@ -506,12 +526,15 @@ class Hub(threading.Thread):
         threading.Thread(target=self._wb_login_watch_loop, daemon=True, name="wb-login-watch").start()
 
         last_tele = 0.0
+        last_ka = 0.0
         last_wb = 0.0
         last_preview = 0.0
         last_ping = 0.0
         while not self.stop_evt.is_set():
             now = time.time()
-            self._drain_cmds(now)
+            # 截图进行中不发别的协议行（PING/WIFI/PAGE 等的回包会打乱 SHOT 二进制帧）
+            if not self._shot_busy:
+                self._drain_cmds(now)
 
             if self.flashing:
                 time.sleep(0.05)
@@ -520,6 +543,12 @@ class Hub(threading.Thread):
             with self.st.lock:
                 want = self.st.device["want_connect"]
                 settings = dict(self.st.settings)
+                was_connected = bool(self.st.device["connected"])
+
+            # 读线程已停止（USB 拔出 / 设备重启 / 驱动错误）：先记录真实原因再重连
+            if not self.link.is_open() and was_connected:
+                self._mark_disc("设备连接已断开（%s），正在重连…"
+                                % (self.link.last_error or "读取线程已停止"))
 
             if want and not self.link.is_open() and now >= self._next_try:
                 self._try_connect()
@@ -529,22 +558,42 @@ class Hub(threading.Thread):
 
             connected = self.link.is_open() and self.st.device["connected"]
             if connected:
-                if (settings["stream"] and self.sampler is not None
-                        and now - last_tele >= max(0.2, float(settings["interval"]))):
+                # 链路看门狗：PING 每 2.5s 一次，8s 没收到任何字节即判定静默断开
+                if now - self.link.last_rx_ts > 8.0:
+                    self._mark_disc("设备 %d 秒无响应（链路静默断开），正在重连…"
+                                    % int(now - self.link.last_rx_ts), force=True)
+                    try:
+                        self.link.close()
+                    except Exception:
+                        pass
+                    self._last_payload = None
+                    self._next_try = 0.0
+                    last_tele = last_ka = 0.0
+                    time.sleep(0.05)
+                    continue
+
+                iv = max(0.2, float(settings["interval"]))
+                if settings["stream"] and self.sampler is not None and now - last_tele >= iv:
                     last_tele = now
                     self._send_telemetry()
+                elif (self.sampler is not None and iv > 2.0
+                        and now - last_ka >= 2.0 and self._last_payload):
+                    # 采样间隔大于旧固件 3.5s 链路超时：补发上一帧保活，避免设备误判断链
+                    last_ka = now
+                    self._send_telemetry(reuse=True)
 
                 if settings["auto_wb"] and now - last_wb >= float(settings["wb_refresh"]):
                     last_wb = now
                     self._wb_request(bool(settings["auto_checkin"]))
 
+                # 自动预览放后台线程截图，绝不阻塞遥测推送
                 if (settings["auto_preview"] and not self.st.voice["recording"]
                         and now - last_preview >= float(settings["preview_interval"])):
                     last_preview = now
-                    self._do_shot(quiet=True)
+                    self.request_shot(quiet=True)
 
                 # WiFi / BLE 状态轮询（串口和 WiFi 两种连接都能查询设备自身状态）
-                if now - self._last_wifi_q >= 2.0:
+                if not self._shot_busy and now - self._last_wifi_q >= 2.0:
                     self._last_wifi_q = now
                     try:
                         self.link.send(b"WIFI\n")
@@ -552,7 +601,7 @@ class Hub(threading.Thread):
                         pass
 
                 # 轻量心跳：定期刷新当前页面 / 固件状态（PONG 事件由 reader 线程解析）
-                if now - last_ping >= 2.5:
+                if not self._shot_busy and now - last_ping >= 2.5:
                     last_ping = now
                     try:
                         self.link.send(b"PING\n")
@@ -689,6 +738,7 @@ class Hub(threading.Thread):
                 if ver:
                     d["raw_ver"] = ver
                     d["ver"] = _parse_kv(ver, "VER")
+                self._last_payload = None
                 self.st.wb_loading = False
             how = "WiFi" if kind == "wifi" else "USB 串口"
             ulog("已连接（%s）%s · %s" % (how, label, pong), "ok")
@@ -712,22 +762,29 @@ class Hub(threading.Thread):
         self._next_try = time.time() + 1.2
 
     # ---------- data paths ----------
-    def _send_telemetry(self):
+    def _send_telemetry(self, reuse=False):
         try:
-            d = self.sampler.sample()
-            payload = (json.dumps(d, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
+            if reuse and self._last_payload:
+                payload, d = self._last_payload, None
+            else:
+                d = self.sampler.sample()
+                payload = (json.dumps(d, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
+                self._last_payload = payload
             self.link.send(payload)
+            ts = time.time()
             with self.st.lock:
-                self.st.telemetry = d
-                self.st.telemetry_ts = time.time()
-                self.st.device["last_telemetry_ts"] = self.st.telemetry_ts
+                if d is not None:
+                    self.st.telemetry = d
+                    self.st.telemetry_ts = ts
+                self.st.device["last_telemetry_ts"] = ts
                 self.st.device["sent"] += 1
         except Exception as e:
             try:
                 self.link.close()
             except Exception:
                 pass
-            self._mark_disc("串口写入失败，正在重连: %s" % e, force=True)
+            self._last_payload = None
+            self._mark_disc("链路写入失败，正在重连: %s" % e, force=True)
             self._next_try = 0.0
 
     def _wb_request(self, checkin):
@@ -810,23 +867,29 @@ class Hub(threading.Thread):
                 self.voice.submit(pl)
 
     # ---------- screenshot ----------
-    def _do_shot(self, quiet=False):
+    def request_shot(self, quiet=False):
+        """Queue a screenshot on a worker thread; never blocks the telemetry loop."""
         if not self.link.is_open():
             if not quiet:
                 ulog("尚未连接设备，无法截图", "warn")
-            return
+            return False
         with self.st.lock:
             recording = self.st.voice["recording"]
         if recording:
             if not quiet:
                 ulog("录音进行中，暂不截图", "warn")
-            return
+            return False
         if self._shot_busy:
-            return
+            return False
         self._shot_busy = True
+        threading.Thread(target=self._do_shot, args=(quiet,), daemon=True, name="shot").start()
+        return True
+
+    def _do_shot(self, quiet=False):
         try:
             with self.link.paused() as ser:
                 w, h = pm.take_screenshot(ser, PREVIEW_PNG)
+            self.link.last_rx_ts = time.time()      # 截图直读绕过 reader，刷新链路看门狗
             # 停靠读取期间可能截断了音频/行缓冲，重置解析状态
             self.link._linebuf.clear()
             self.link._audio_remaining = 0
@@ -840,7 +903,13 @@ class Hub(threading.Thread):
             if not quiet:
                 ulog("屏幕截图已更新（%dx%d）" % (w, h))
         except Exception as e:
-            if not quiet:
+            if getattr(e, "desync", False):
+                # 像素收了一半断流：串口上残留半帧，必须重连才能重新对齐行协议
+                self.link.last_error = "截图数据中断（%s）" % e
+                self.link.failed = True
+                if not quiet:
+                    ulog("截图中断: %s，正在重连以恢复数据流" % e, "warn")
+            elif not quiet:
                 ulog("截图失败: %s" % e, "warn")
         finally:
             self._shot_busy = False
@@ -939,7 +1008,7 @@ class Hub(threading.Thread):
                 elif kind == "say":
                     threading.Thread(target=self._say, args=(cmd[1], cmd[2]), daemon=True).start()
                 elif kind == "shot":
-                    self._do_shot(quiet=False)
+                    self.request_shot(quiet=False)
                 elif kind == "settings":
                     with self.st.lock:
                         self.st.settings.update(cmd[1])
@@ -1118,6 +1187,9 @@ class Hub(threading.Thread):
 
     def _build_flash_cmd(self, mode, port, opts):
         fw_dir = FW_DIR
+        if not os.path.isdir(fw_dir):
+            # 独立 EXE 单独放在桌面等无 firmware/ 目录的位置：烧录工作目录回落到数据目录
+            fw_dir = DATA_DIR
         if mode == "bin":
             bpath = os.path.abspath(opts.get("bin_path") or "")
             offset = str(opts.get("offset") or "0x0")
@@ -1234,8 +1306,9 @@ class Hub(threading.Thread):
             for k in list(env.keys()):
                 if k.upper().startswith(("MSYSTEM", "MINGW", "MSYS", "CYGWIN", "CHERE_")):
                     env.pop(k, None)
+            cwd = FW_DIR if os.path.isdir(FW_DIR) else DATA_DIR
             proc = subprocess.Popen(
-                cmd, cwd=FW_DIR, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, encoding="utf-8", errors="replace", bufsize=1, env=env,
                 creationflags=flags)
             for raw in proc.stdout:

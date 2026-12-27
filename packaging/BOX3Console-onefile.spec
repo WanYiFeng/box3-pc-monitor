@@ -22,10 +22,13 @@ datas = [
     (os.path.join(PC, "gui", "dist"), "pc/gui/dist"),
     (os.path.join(PC, "models"), "pc/models"),
     (os.path.join(PC, "wb_oracle"), "pc/wb_oracle"),
+    (os.path.join(PC, "lhm"), "pc/lhm"),                       # LibreHardwareMonitorLib + deps (sensor helper)
+    (os.path.join(SPEC_DIR, "PawnIO_setup.exe"), "packaging"),  # PawnIO driver installer (auto-install when missing)
 ]
 binaries = []
 hidden = [
     "pcmon", "doubao_checkin", "desktop", "box3_ble", "screen_schedule", "updater",
+    "sensor_helper", "pythonnet", "clr_loader", "cffi", "_cffi_backend",
     "cryptography",
     "serial", "serial.tools", "serial.tools.list_ports",
     "esptool",
@@ -34,7 +37,8 @@ hidden = [
     "win32com", "win32com.client", "pythoncom", "pywintypes",
 ]
 
-for pkg in ("sherpa_onnx", "pystray", "bleak", "PIL", "esptool", "cryptography"):
+for pkg in ("sherpa_onnx", "pystray", "bleak", "PIL", "esptool", "cryptography",
+            "pythonnet", "clr_loader"):
     try:
         d, b, h = collect_all(pkg)
         datas += d
@@ -75,6 +79,7 @@ exe = EXE(
     upx_exclude=[],
     runtime_tmpdir=None,           # use the OS temp folder for _MEIxxxxxx
     console=False,                 # GUI app: no console window
+    uac_admin=True,                # requireAdministrator: needed for the sensor helper (PawnIO driver)
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

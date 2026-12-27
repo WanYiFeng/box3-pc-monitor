@@ -98,14 +98,42 @@ b4f1a6e fix: v1.5.7 控制台 + v1.5.20 固件 修复截图偶发缺尾包导致
   改为 `if cp is not None and gp is not None:` 才下发 `pwr`，否则缺字段 → 固件 `parse_stats` 复位为 `-100` → 屏幕显示 `-- W`。
 - 现状（17:50）：AIDA64 进程已不在运行，设备上 处理器 `-- W` / `--°C`、内存 `--°C`、整机功耗 `-- W`，显卡 17 W / 48°C 正常。
 
+### 4.5 彻底摆脱 AIDA64：隔离传感器助手（v1.6.0 控制台，2026-12-27 18:20，已完成并真机验证）
+- 用户需求：设备有多项显示 `--`（CPU 温度/功耗、内存温度、整机功耗），且要摆脱 AIDA64；「可以用相关驱动，但需要隔离，不启动 AIDA64 不影响功能」。
+- 方案（隔离 = 独立助手进程 + PawnIO 沙箱驱动 + 控制台不加载 .NET）：
+  - `pc/lhm/`：LibreHardwareMonitorLib 0.9.6（NuGet `runtimes/win-x64/lib/net472`）及依赖 DLL：
+    DiskInfoToolkit、HidSharp、RAMSPDToolkit-NDD、BlackSharp.Core、System.Management、System.Memory、
+    System.Buffers、System.Numerics.Vectors、System.Runtime.CompilerServices.Unsafe、System.Threading.AccessControl、
+    System.Security.AccessControl、System.Security.Principal.Windows、Microsoft.Win32.Registry、System.CodeDom。
+  - **关键发现**：LHM 0.9.6 已不用 WinRing0，改用 **PawnIO** 驱动（`\\?\GLOBALROOT\Device\PawnIO`，模块 `IntelMSR.bin`/`SmbusI801.bin` 内嵌在 DLL 资源里）；
+    本机 Win11 26300 + VBS/HVCI 开启（`VirtualizationBasedSecurityStatus=2`, `CodeIntegrityPolicyEnforcementStatus=2`），WinRing0 会被拦，必须装 PawnIO。
+  - PawnIO 安装：`PawnIO_setup.exe -install -silent`（从 <https://github.com/namazso/PawnIO.Setup/releases/latest/download/PawnIO_setup.exe> 下载，3.4 MB，
+    可原样分发）；下载好后放进 `packaging/PawnIO_setup.exe`；安装后注册表有 `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO`。
+    **PawnIO 设备需管理员权限**；本机 `ConsentPromptBehaviorAdmin=0`，带 requireAdministrator 清单的 EXE 从 explorer 启动会静默提权。
+  - `pc/sensor_helper.py`：独立进程，pythonnet 加载上面的 DLL（顺序见 `_ASSEMBLIES`），`Computer{IsCpuEnabled, IsMemoryEnabled}` + `Open()`，
+    每秒 `hw.Update()` 读：CPU `Temperature/CPU Package`（fallback `Core Max`）→ `ctemp`，CPU `Power/CPU Package` → `cpup`，
+    Memory 硬件里 `Temperature` 名为 `DIMM #n` 的取最大值 → `rtemp`；每行 JSON 输出到 stdout；stdin EOF（控制台退出）即退出；
+    无数据时输出 `{"status":"nodata",...}` 供控制台记日志。
+  - `pc/box3_hub_gui.py`：`start_sensor_helper()`（`Popen` + 读线程 `_sensor_helper_pump` → `pm.set_lhm_sensors`）、`_ensure_pawnio()`（注册表缺失时静默安装内置安装包）、
+    `main()` 开头 `--sensor-helper` 直接进助手（frozen 时用 `[sys.executable, "--sensor-helper"]`）。
+  - `pc/pcmon.py`：`set_lhm_sensors()/get_lhm_sensors()`（线程安全，8 s 过期），`TempReader.read()/read_power()` 优先助手数据，AIDA64 共享内存仅兜底。
+  - 打包：`BOX3Console-onefile.spec` 加 `pc/lhm`、`packaging/PawnIO_setup.exe` 数据，`collect_all("pythonnet","clr_loader")`，EXE 加 `uac_admin=True`。
+- 真机验证（18:16，AIDA64 未运行）：
+  - 日志 `LHM 传感器助手已启动（LibreHardwareMonitor + PawnIO，硬件 5 个）`；`/api/state`：`ctemp 34, rtemp 34, gtemp 42, cpup 12.4, gpup 13.2, pwr 75.6`；
+    设备截图显示：`下载 138KB/s | 上传 29KB/s | 整机功耗 92 W`、处理器 `29 W` / 34°C、显卡 `13 W` / 42°C、内存 34°C —— 显示恢复正常。
+  - CPU 压测（12 个 `python -c "while True: pass"`）：`cpup` 12.4 → 76 → 94 → 99 W，`ctemp` 34 → 58–59 °C，`pwr` 157–163 W；结束后回落 11–19 W / 34 °C。
+    （同时反证之前 AIDA64 读到的空闲 9–27 W 是真实的 RAPL 封装功耗。）
+  - 提权后 `WorkBuddy: 今日已签到 | 余额 46.92 / 3184`、豆包 `今日已签到` 均正常（oracle 在 elevated 控制台下可用）。
+- 注意：单文件 EXE 现在带 `requireAdministrator`，UAC 开启的机器登录自启会弹提权框（本机关闭了 ConsentPromptBehaviorAdmin 所以静默）。
+  源码模式 `python pc/box3_hub_gui.py` 非管理员运行时助手会报 nodata，CPU 温度/功耗显示 `--`（属预期）。
+- 源码模式测试 LHM：`python` 需 Python310（已装 pythonnet 3.1.0），用 `probe` 方式或直接跑 EXE；注意 `sensor_helper` 的 stdin 看门狗在非管道 stdin 下会立刻退出。
+
 ## 5. 遗留 / 下一步（按优先级）
 
-### 5.1 彻底脱离 AIDA64（用户明确想要，未完成）
-现状：CPU 封装温度/功耗、内存（DIMM）温度在 Windows 下需要内核驱动读 MSR / SMBus SPD；AIDA64 共享内存是最省事的来源。
-本轮已做到“控制台绝不自动启动 AIDA64 + 删自启”，全部字段缺失时优雅显示 `--`；**GPU 温度+功耗已完全走 NVML，不依赖 AIDA64**。
-AIDA64 已在 17:49 前后退出（不是控制台拉起的，控制台早已不会启动它），关掉它后 CPU 温度/功耗、内存温度变 `--`，整机功耗 `-- W`（v1.5.9 起）。
-
-彻底去掉的候选方案（按推荐顺序）：
+### 5.1 ~~彻底脱离 AIDA64~~（v1.6.0 已完成，见 4.5）
+现状：不再需要 AIDA64；CPU 温度/功耗与内存温度由隔离助手（LHM + PawnIO）提供，GPU 由 NVML 提供；AIDA64 共享内存仅作可选兜底。
+不再需要的工作：WinRing0（HVCI 下被拦）、自启 AIDA64、`find_aida64` 等均已移除。
+以下为原始备选记录（已过时，仅存档）：
 1. **LibreHardwareMonitorLib（开源 MPL-2.0）**：用 `pythonnet`（pip 从清华源可装）加载 GitHub Release 的
    `LibreHardwareMonitorLib-net472.zip`（内含 `LibreHardwareMonitorLib.dll` + `HidSharp.dll`），
    `Computer { IsCpuEnabled, IsMemoryEnabled, IsMotherboardEnabled, IsGpuEnabled }` → `Open()` + `Update()`，

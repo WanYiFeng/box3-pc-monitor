@@ -448,14 +448,16 @@ class GpuReader:
             return None
 
 
-# ---- CPU / memory temperatures + power via AIDA64 shared memory (optional) ----
+# ---- CPU / memory temperatures + power ----------------------------------------
 # Windows has no unprivileged API for CPU package / DIMM temperatures or CPU package
-# power.  If AIDA64 happens to be running with "External applications" shared memory
-# enabled (文件 -> 设置 -> 硬件监视 -> 外部应用程序 -> 启用共享内存) we read the
-# values from its "AIDA64_SensorValues" mapping:  TCPUPKG -> CPU temp, hottest
-# TDIMM* -> RAM temp, PCPUPKG -> CPU package power, PGPU1 -> GPU power.
-# The console never starts AIDA64 itself: without it CPU / RAM temp and CPU power
-# simply stay missing (GPU temp + power come from NVML, see GpuReader).
+# power.  Two sources, in order of preference:
+#  1. The isolated sensor helper (pc/sensor_helper.py -> LibreHardwareMonitorLib +
+#     PawnIO kernel driver).  Runs in its own process; the console feeds its latest
+#     readings into set_lhm_sensors().  This is the normal path, no AIDA64 needed.
+#  2. AIDA64's "AIDA64_SensorValues" shared memory mapping, only if AIDA64 happens
+#     to be running (TCPUPKG -> CPU temp, hottest TDIMM* -> RAM temp, PCPUPKG ->
+#     CPU package power).  The console never launches AIDA64.
+# GPU temperature + power always come from NVML (GpuReader), independent of both.
 # Readings that are missing are simply left out of the telemetry sample.
 TEMP_NONE = -100.0
 # keep in sync with MonitorTab.vue (TEMP_RULES) and firmware ui.c (TEMP_*_WARN/HOT)
@@ -464,6 +466,40 @@ TEMP_HOT = {"cpu": 90.0, "gpu": 85.0, "ram": 65.0}
 # estimated power of everything except CPU package and GPU (board, RAM, SSDs/HDDs,
 # fans, peripherals) used for the "whole machine" reading
 PWR_BASE_W = 50.0
+
+# Latest readings pushed by the sensor helper (see box3_hub_gui._sensor_helper_pump).
+_LHM_LOCK = threading.Lock()
+_LHM_DATA = {}
+_LHM_TS = 0.0
+_LHM_TTL = 8.0            # helper emits every 1 s; older than this = stale, ignore
+
+
+def set_lhm_sensors(data, ts=None):
+    """Store the helper's latest readings: {"ctemp": int, "rtemp": int, "cpup": float}."""
+    global _LHM_DATA, _LHM_TS
+    if not isinstance(data, dict):
+        return
+    clean = {}
+    for k in ("ctemp", "rtemp"):
+        v = data.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and -20 <= float(v) <= 130:
+            clean[k] = int(round(float(v)))
+    v = data.get("cpup")
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and 0.0 < float(v) < 500.0:
+        clean["cpup"] = round(float(v), 1)
+    if not clean:
+        return
+    with _LHM_LOCK:
+        _LHM_DATA = clean
+        _LHM_TS = time.time() if ts is None else float(ts)
+
+
+def get_lhm_sensors():
+    """Fresh readings from the helper, or {} when the helper is absent/stale."""
+    with _LHM_LOCK:
+        if not _LHM_DATA or time.time() - _LHM_TS > _LHM_TTL:
+            return {}
+        return dict(_LHM_DATA)
 
 
 class TempReader:
@@ -568,6 +604,9 @@ class TempReader:
                 round(float(gpu), 1) if gpu is not None else None)
 
     def read(self):
+        ext = get_lhm_sensors()
+        if "ctemp" in ext or "rtemp" in ext:
+            return ext.get("ctemp"), ext.get("rtemp")
         items = self._read_items()
         if items:
             cpu, ram = self._pick(items)
@@ -576,6 +615,9 @@ class TempReader:
         return None, None
 
     def read_power(self):
+        ext = get_lhm_sensors()
+        if "cpup" in ext:
+            return ext["cpup"], None      # GPU power comes from NVML (GpuReader)
         items = self._read_items()
         if items:
             return self._pick_power(items)

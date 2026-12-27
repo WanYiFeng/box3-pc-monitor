@@ -94,7 +94,7 @@ GUI_DIR = os.path.join(HERE, "gui")
 DIST_DIR = os.path.join(GUI_DIR, "dist")
 UPLOAD_DIR = os.path.join(CACHE_DIR, "uploads")
 PREVIEW_PNG = os.path.join(CACHE_DIR, "preview.png")
-APP_VERSION = "1.5.9"
+APP_VERSION = "1.6.0"
 SCREEN_CONFIG = os.path.join(DATA_DIR, "screen_schedule.json")
 TAB_LAYOUT_FILE = os.path.join(DATA_DIR, "tab_layout.json")   # 侧边栏页签编排（顺序 / 显示）
 CONSOLE_LOG = os.path.join(DATA_DIR, "console.log")   # 运行日志落盘，便于回溯偶发断链
@@ -2275,8 +2275,110 @@ def _early_logon(seconds=120.0):
     return False
 
 
+# ---------------------------------------------------------------------------
+# isolated hardware-sensor helper
+#   The helper (pc/sensor_helper.py) runs in its own process, loads
+#   LibreHardwareMonitorLib (.NET) + the PawnIO driver and prints JSON lines.
+#   Nothing of that lives in the console process; if the helper is missing,
+#   crashes or is not elevated, CPU temp/power and RAM temp simply stay empty
+#   (or fall back to AIDA64 shared memory when AIDA64 happens to be running).
+# ---------------------------------------------------------------------------
+_SENSOR_PROC = None
+
+
+def _pawnio_installed():
+    try:
+        import winreg
+        winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                       r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO").Close()
+        return True
+    except Exception:
+        return False
+
+
+def _ensure_pawnio():
+    """Install the bundled PawnIO driver when it is missing (needs elevation)."""
+    if os.name != "nt" or _pawnio_installed():
+        return True
+    cands = []
+    if BUNDLE_DIR:
+        cands.append(os.path.join(BUNDLE_DIR, "packaging", "PawnIO_setup.exe"))
+    cands.append(os.path.join(os.path.dirname(HERE), "packaging", "PawnIO_setup.exe"))
+    for inst in cands:
+        if not os.path.isfile(inst):
+            continue
+        try:
+            ulog("未检测到 PawnIO 驱动，正在安装（%s -install -silent）" % os.path.basename(inst))
+            subprocess.run([inst, "-install", "-silent"], timeout=90,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except Exception as e:
+            ulog("PawnIO 驱动安装失败: %s" % e, "error")
+        if _pawnio_installed():
+            ulog("PawnIO 驱动安装完成")
+            return True
+    ulog("未检测到 PawnIO 驱动，CPU 温度/功耗与内存温度不可用（可手动运行 packaging\\PawnIO_setup.exe -install）", "warn")
+    return False
+
+
+def _sensor_helper_cmd():
+    if IS_FROZEN:
+        return [sys.executable, "--sensor-helper"]
+    return [sys.executable, os.path.join(HERE, "sensor_helper.py")]
+
+
+def _sensor_helper_pump(proc):
+    saw_data = False
+    try:
+        for raw in iter(proc.stdout.readline, b""):
+            line = raw.decode("utf-8", "replace").strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except Exception:
+                continue
+            if isinstance(obj, dict) and ("ctemp" in obj or "cpup" in obj or "rtemp" in obj):
+                pm.set_lhm_sensors(obj)
+                saw_data = True
+            elif obj.get("status") == "ok":
+                ulog("LHM 传感器助手已启动（LibreHardwareMonitor + PawnIO，硬件 %s 个）" % obj.get("hardware", "?"))
+            elif obj.get("status") == "error":
+                ulog("LHM 传感器助手错误: %s" % obj.get("msg", ""), "error")
+            elif obj.get("status") == "nodata":
+                ulog("LHM 传感器助手未读到数据: %s" % obj.get("msg", ""), "warn")
+    except Exception as e:
+        ulog("LHM 传感器助手读取异常: %s" % e, "error")
+    finally:
+        rc = proc.poll()
+        if rc is None:
+            try:
+                rc = proc.wait(timeout=2)
+            except Exception:
+                rc = None
+        ulog("LHM 传感器助手已退出（rc=%s）" % rc, "warn" if saw_data else "error")
+
+
+def start_sensor_helper():
+    global _SENSOR_PROC
+    if os.name != "nt":
+        return
+    try:
+        _ensure_pawnio()
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        _SENSOR_PROC = subprocess.Popen(
+            _sensor_helper_cmd(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, creationflags=flags, cwd=DATA_DIR)
+        threading.Thread(target=_sensor_helper_pump, args=(_SENSOR_PROC,), daemon=True,
+                         name="sensor-helper").start()
+    except Exception as e:
+        ulog("启动 LHM 传感器助手失败: %s" % e, "error")
+
+
 def main():
     global HUB, SERVER, TRAY_RUNNING, UPDATER, _SINGLE_MUTEX
+    if "--sensor-helper" in sys.argv:
+        import sensor_helper
+        raise SystemExit(sensor_helper.main())
     if "--esptool" in sys.argv:
         # 独立 EXE 自带的 esptool 入口（firmware flashing without ESP-IDF）
         idx = sys.argv.index("--esptool")
@@ -2320,6 +2422,7 @@ def main():
 
     HUB = Hub(STATE)
     HUB.start()
+    start_sensor_helper()
 
     httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     httpd.daemon_threads = True

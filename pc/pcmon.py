@@ -823,9 +823,12 @@ class Sampler:
             data["cpup"] = cp
         if gp is not None:
             data["gpup"] = gp
-        if cp is not None or gp is not None:
-            # whole-machine estimate: CPU package + GPU + fixed base for the rest
-            data["pwr"] = round(PWR_BASE_W + (cp or 0.0) + (gp or 0.0), 1)
+        if cp is not None and gp is not None:
+            # whole-machine estimate: CPU package + GPU + fixed base for the rest.
+            # Only meaningful when both major consumers are known: a missing CPU
+            # reading must NOT be treated as 0 W (that made the total far too low
+            # whenever AIDA64 was not running).
+            data["pwr"] = round(PWR_BASE_W + cp + gp, 1)
         return data
 
 

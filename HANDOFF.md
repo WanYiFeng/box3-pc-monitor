@@ -85,12 +85,25 @@ b4f1a6e fix: v1.5.7 控制台 + v1.5.20 固件 修复截图偶发缺尾包导致
   - 处理器 / 显卡卡片**右上角**新增功耗角标 `NN W`（`draw_power_tag`，无数据 `-- W`）；
   - 版本 1.5.21，已烧录、实测截图正常：`下载 99KB/s | 上传 13KB/s | 整机功耗 99 W`，处理器 25 W、显卡 24 W、温度照旧。
 
+### 4.4 功耗统计核对 + 修复整机功耗回退（v1.5.9 控制台，2026-12-27 17:50）
+- 用户反馈「CPU 不可能 10 W」。核对结论：**统计无公式错误**。
+  - CPU：直接读 AIDA64 共享内存 `<pwr><id>PCPUPKG</id>`（Intel RAPL 的 CPU Package Power，含 IA 核 + GT + Uncore），
+    无单位换算。i5-13600KF（14C/20T，PL1 125 W）空闲封装功耗本来就在 9–25 W 波动（实测 8.9 / 10.7 / 13.2 / 21.1 / 27.3 W，
+    短暂负载 55.5 W），设备端 `lroundf` 取整所以 10.4 W 显示成 `10 W`；RAPL 只算 CPU die 封装，不含 VRM/主板，比插座功率低是正常的。
+  - 显卡：`GpuReader.read()` 用 NVML `nvmlDeviceGetPowerUsage(h) / 1000.0`（mW→W），同一时刻与
+    `nvidia-smi --query-gpu=power.draw` 对拍一致（25.25 W ↔ 25.25 W、24.47 W ↔ 24.96 W，差异来自采样瞬间）；
+    NVML 可用时覆盖 AIDA64 的 `PGPU1`。逻辑正确。
+- **发现的 bug（已修，v1.5.9）**：`Sampler.sample()` 原来是 `if cp is not None or gp is not None: pwr = 50 + (cp or 0) + (gp or 0)`，
+  当 AIDA64 退出导致 `cpup` 缺失时，整机功耗只剩 `50 + GPU`（实测显示 76 W，明显偏低）。
+  改为 `if cp is not None and gp is not None:` 才下发 `pwr`，否则缺字段 → 固件 `parse_stats` 复位为 `-100` → 屏幕显示 `-- W`。
+- 现状（17:50）：AIDA64 进程已不在运行，设备上 处理器 `-- W` / `--°C`、内存 `--°C`、整机功耗 `-- W`，显卡 17 W / 48°C 正常。
+
 ## 5. 遗留 / 下一步（按优先级）
 
 ### 5.1 彻底脱离 AIDA64（用户明确想要，未完成）
 现状：CPU 封装温度/功耗、内存（DIMM）温度在 Windows 下需要内核驱动读 MSR / SMBus SPD；AIDA64 共享内存是最省事的来源。
 本轮已做到“控制台绝不自动启动 AIDA64 + 删自启”，全部字段缺失时优雅显示 `--`；**GPU 温度+功耗已完全走 NVML，不依赖 AIDA64**。
-AIDA64 目前还在运行（之前被拉起），关掉它后 CPU 温度/功耗、内存温度会变 `--`。
+AIDA64 已在 17:49 前后退出（不是控制台拉起的，控制台早已不会启动它），关掉它后 CPU 温度/功耗、内存温度变 `--`，整机功耗 `-- W`（v1.5.9 起）。
 
 彻底去掉的候选方案（按推荐顺序）：
 1. **LibreHardwareMonitorLib（开源 MPL-2.0）**：用 `pythonnet`（pip 从清华源可装）加载 GitHub Release 的

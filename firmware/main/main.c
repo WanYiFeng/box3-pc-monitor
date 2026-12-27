@@ -1,4 +1,4 @@
-/* main.c - BOX3 hub firmware (v1.5.19)
+/* main.c - BOX3 hub firmware (v1.5.20)
  *
  * Transports (same line protocol over all of them, replies go to the most
  * recently active one):
@@ -12,7 +12,12 @@
  *                SLEEP 0|1 (backlight off/on), SLEEP (query),
  *                VOICE_TEXT <utf8>, VOICE_SENT, VOICE_ERR <msg>
  *   BOX3 -> PC : PONG fw=.. board=.. alloc=.. mic=.. codec=.. page=.. heap=..
- *                     psram=.. wifi=.. ip=.. rssi=.. ble=.. tr=usb|tcp sleep=0|1,
+ *                     psram=.. wifi=.. ip=.. rssi=.. ble=.. tr=usb|tcp sleep=0|1
+ *                     txf=.. txw=.. txb=.. txt=.. txus=.. txlock=..  (v1.5.20+
+ *                     USB TX diagnostics: write_bytes failures, wait_tx_done
+ *                     timeouts, last SHOT bytes accepted / wait result / send
+ *                     time / s_tx_lock wait, all counter values accumulate
+ *                     except txb/txt/txus/txlock which describe the last SHOT),
  *                SLEEP_STATE 0|1 (backlight changed by SLEEP or local key/touch wake),
  *                VER fw=.. project=.. date=.. time=.. idf=.. keys=.. net=..,
  *                WIFI state=.. ip=.. rssi=.. scan=0|1 ble=.. has=0|1 ssid=<rest>,
@@ -73,6 +78,14 @@ static int64_t s_last_rx_us;          /* last telemetry line (either transport) 
 static volatile int64_t s_last_rx_usb;
 static volatile int64_t s_last_rx_tcp;
 static volatile bool s_shot_req;
+/* TX diagnostics (reported in PONG, see handle_line): USB Serial/JTAG write
+ * failures, wait_tx_done timeouts and the last screenshot's accepted bytes. */
+static volatile uint32_t s_tx_fail_cnt;
+static volatile uint32_t s_tx_wait_to_cnt;
+static volatile uint32_t s_shot_tx_bytes;
+static volatile int32_t s_shot_tx_wait;
+static volatile uint32_t s_shot_tx_us;
+static volatile uint32_t s_shot_lock_us;
 /* Scheduled screen sleep: ui_task owns s_sleep, rx_task sets s_sleep_req,
  * input_task posts EV_WAKE on any key/touch while the backlight is off. */
 static volatile bool s_sleep;
@@ -361,20 +374,23 @@ static int active_tr(void)
     return TR_USB;
 }
 
-static void tx_raw(int tr, const void *data, size_t len)
+static size_t tx_raw(int tr, const void *data, size_t len)
 {
     if (tr == TR_TCP) {
         net_send(data, len);
-        return;
+        return len;
     }
     const uint8_t *p = (const uint8_t *)data;
+    size_t done = 0;
     while (len > 0) {
         size_t chunk = len > 2048 ? 2048 : len;
         int w = usb_serial_jtag_write_bytes(p, chunk, pdMS_TO_TICKS(500));
-        if (w <= 0) break;
+        if (w <= 0) { s_tx_fail_cnt++; break; }
         p += w;
         len -= (size_t)w;
+        done += (size_t)w;
     }
+    return done;
 }
 
 static void send_line(const char *s)
@@ -399,12 +415,21 @@ static void send_audio_frame(const int16_t *samples, int n)
 static void send_screenshot(const uint16_t *fb)
 {
     int tr = active_tr();
+    int64_t tl = esp_timer_get_time();
     xSemaphoreTake(s_tx_lock, portMAX_DELAY);
+    s_shot_lock_us = (uint32_t)(esp_timer_get_time() - tl);
+    int64_t t0 = esp_timer_get_time();
     char hdr[64];
     int n = snprintf(hdr, sizeof(hdr), "SHOT %d %d %d\n", UI_W, UI_H, UI_W * UI_H * 2);
-    tx_raw(tr, hdr, (size_t)n);
-    tx_raw(tr, fb, (size_t)UI_W * UI_H * 2);
-    if (tr == TR_USB) usb_serial_jtag_wait_tx_done(pdMS_TO_TICKS(5000));
+    size_t sent = tx_raw(tr, hdr, (size_t)n);
+    sent += tx_raw(tr, fb, (size_t)UI_W * UI_H * 2);
+    if (tr == TR_USB) {
+        esp_err_t wr = usb_serial_jtag_wait_tx_done(pdMS_TO_TICKS(5000));
+        if (wr != ESP_OK) s_tx_wait_to_cnt++;
+        s_shot_tx_bytes = (uint32_t)sent;
+        s_shot_tx_wait = (int32_t)wr;
+        s_shot_tx_us = (uint32_t)(esp_timer_get_time() - t0);
+    }
     xSemaphoreGive(s_tx_lock);
 }
 
@@ -437,17 +462,21 @@ static void handle_line(char *line)
         const esp_app_desc_t *app = esp_app_get_description();
         net_status_t ns;
         net_get_status(&ns);
-        char msg[256];
+        char msg[320];
         snprintf(msg, sizeof(msg),
                  "PONG fw=%s board=%d alloc=%d mic=%d codec=0x%02x page=%d heap=%u psram=%u"
-                 " wifi=%s ip=%s rssi=%d ble=%s bleerr=%d tr=%s sleep=%d\n",
+                 " wifi=%s ip=%s rssi=%d ble=%s bleerr=%d tr=%s sleep=%d"
+                 " txf=%u txw=%u txb=%u txt=%d txus=%u txlock=%u\n",
                  app->version, s_board_ok ? 1 : 0, s_alloc_ok ? 1 : 0,
                  audio_available() ? 1 : 0, (unsigned)audio_codec_addr(),
                  (int)ui_get_page(),
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
                  net_state_name(ns.state), ns.ip, (int)ns.rssi, ns.ble_name, ble_prov_err(),
-                 active_tr() == TR_TCP ? "tcp" : "usb", s_sleep ? 1 : 0);
+                 active_tr() == TR_TCP ? "tcp" : "usb", s_sleep ? 1 : 0,
+                 (unsigned)s_tx_fail_cnt, (unsigned)s_tx_wait_to_cnt,
+                 (unsigned)s_shot_tx_bytes, (int)s_shot_tx_wait,
+                 (unsigned)s_shot_tx_us, (unsigned)s_shot_lock_us);
         send_line(msg);
     } else if (strncmp(line, "VER", 3) == 0 && (line[3] == 0 || line[3] == ' ')) {
         const esp_app_desc_t *app = esp_app_get_description();

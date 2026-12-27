@@ -94,7 +94,7 @@ GUI_DIR = os.path.join(HERE, "gui")
 DIST_DIR = os.path.join(GUI_DIR, "dist")
 UPLOAD_DIR = os.path.join(CACHE_DIR, "uploads")
 PREVIEW_PNG = os.path.join(CACHE_DIR, "preview.png")
-APP_VERSION = "1.5.6"
+APP_VERSION = "1.5.7"
 SCREEN_CONFIG = os.path.join(DATA_DIR, "screen_schedule.json")
 TAB_LAYOUT_FILE = os.path.join(DATA_DIR, "tab_layout.json")   # 侧边栏页签编排（顺序 / 显示）
 CONSOLE_LOG = os.path.join(DATA_DIR, "console.log")   # 运行日志落盘，便于回溯偶发断链
@@ -993,9 +993,11 @@ class Hub(threading.Thread):
         return True
 
     def _do_shot(self, quiet=False):
+        def _on_retry(attempt, got, expect):
+            ulog("截图第 %d 次收到 %d/%d 字节（USB 尾包丢失），正在重新请求…" % (attempt, got, expect), "warn")
         try:
             with self.link.paused() as ser:
-                w, h = pm.take_screenshot(ser, PREVIEW_PNG)
+                w, h = pm.take_screenshot(ser, PREVIEW_PNG, on_retry=_on_retry)
             self.link.last_rx_ts = time.time()      # 截图直读绕过 reader，刷新链路看门狗
             # 停靠读取期间可能截断了音频/行缓冲，重置解析状态
             self.link._linebuf.clear()

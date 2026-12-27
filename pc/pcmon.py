@@ -1882,56 +1882,93 @@ class ScreenshotError(RuntimeError):
         self.desync = bool(desync)
 
 
-def take_screenshot(ser, path, header_timeout=2.5, data_timeout=3.0, idle_timeout=1.5):
+_SHOT_ATTEMPTS = 4        # USB: 1 initial request + up to 3 re-requests after a short frame
+_SHOT_USB_IDLE = 0.8     # USB: a live frame streams every ~22 ms; 0.8 s silence = frame is done
+
+
+def _shot_once(ser, header_timeout, data_timeout, idle_timeout):
+    """One ``SHOT`` request.  Returns ``(header, data)``; ``header`` is None when
+    no SHOT header line arrived, ``data`` is shorter than the announced frame
+    when the frame broke off."""
+    ser.timeout = 0.05
+    ser.reset_input_buffer()
+    ser.write(b"SHOT\n")
+    ser.flush()
+
+    buf = b""
+    header = None
+    deadline = time.time() + float(header_timeout)
+    while time.time() < deadline and header is None:
+        chunk = ser.read(ser.in_waiting or 1)
+        if not chunk:
+            continue
+        buf += chunk
+        while b"\n" in buf:
+            line, rest = buf.split(b"\n", 1)
+            idx = line.find(b"SHOT ")
+            if idx >= 0:
+                parts = line[idx:].strip().split()
+                if len(parts) == 4:
+                    header = tuple(int(x) for x in parts[1:4])
+                    buf = rest
+                    break
+            buf = rest
+    if header is None:
+        return None, b""
+    w, h, nbytes = header
+    if w <= 0 or h <= 0 or w * h * 2 != nbytes or nbytes > 4 * 1024 * 1024:
+        raise ScreenshotError("截图头异常: %r" % (header,), desync=True)
+
+    data = buf[:nbytes]
+    ser.timeout = 0.2
+    last = time.time()
+    end = time.time() + float(data_timeout)
+    while len(data) < nbytes and time.time() < end and time.time() - last < float(idle_timeout):
+        need = min(16384, nbytes - len(data))
+        chunk = ser.read(need)
+        if chunk:
+            data += chunk
+            last = time.time()
+    return header, data
+
+
+def take_screenshot(ser, path, header_timeout=2.5, data_timeout=3.0, idle_timeout=1.5, on_retry=None):
     """Ask the firmware for its framebuffer, save it as PNG, return (w, h).
 
     All waits are bounded (header 2.5s, whole frame 3s, 1.5s idle): the caller
     holds the raw link while this runs, so a silent device must never stall the
     telemetry stream long enough to trip the firmware's link timeout.
+
+    Over USB Serial/JTAG the trailing 64-byte packet of a frame is occasionally
+    lost on the way to the host (the firmware reports every byte accepted and
+    the bus idle, so the loss is inside the USB path, not the frame logic).  The
+    device has finished sending by then and the line protocol is still aligned,
+    so a fresh ``SHOT`` request recovers the frame without reconnecting the
+    link; only when every attempt comes up short is the link marked desynced.
+    ``on_retry(attempt, got, expected)`` is called before each re-request.
     """
+    base = getattr(ser, "_ser", ser)
+    can_retry = not isinstance(base, Box3TcpAdapter)
     old_timeout = ser.timeout
     try:
-        ser.timeout = 0.05
-        ser.reset_input_buffer()
-        ser.write(b"SHOT\n")
-        ser.flush()
-
-        buf = b""
         header = None
-        deadline = time.time() + float(header_timeout)
-        while time.time() < deadline and header is None:
-            chunk = ser.read(ser.in_waiting or 1)
-            if not chunk:
+        data = b""
+        attempts = _SHOT_ATTEMPTS if can_retry else 1
+        attempt_idle = min(float(idle_timeout), _SHOT_USB_IDLE) if can_retry else idle_timeout
+        for attempt in range(1, attempts + 1):
+            header, data = _shot_once(ser, header_timeout, data_timeout, attempt_idle)
+            if header is None:
+                raise ScreenshotError("设备没有返回截图头（设备是否已连接？固件是否已烧录？）")
+            w, h, nbytes = header
+            if len(data) == nbytes:
+                break
+            if attempt < attempts:
+                if on_retry is not None:
+                    try:
+                        on_retry(attempt, len(data), nbytes)
+                    except Exception:
+                        pass
                 continue
-            buf += chunk
-            while b"\n" in buf:
-                line, rest = buf.split(b"\n", 1)
-                idx = line.find(b"SHOT ")
-                if idx >= 0:
-                    parts = line[idx:].strip().split()
-                    if len(parts) == 4:
-                        header = tuple(int(x) for x in parts[1:4])
-                        buf = rest
-                        break
-                buf = rest
-
-        if header is None:
-            raise ScreenshotError("设备没有返回截图头（设备是否已连接？固件是否已烧录？）")
-        w, h, nbytes = header
-        if w <= 0 or h <= 0 or w * h * 2 != nbytes or nbytes > 4 * 1024 * 1024:
-            raise ScreenshotError("截图头异常: %r" % (header,), desync=True)
-
-        data = buf[:nbytes]
-        ser.timeout = 0.2
-        last = time.time()
-        end = time.time() + float(data_timeout)
-        while len(data) < nbytes and time.time() < end and time.time() - last < float(idle_timeout):
-            need = min(16384, nbytes - len(data))
-            chunk = ser.read(need)
-            if chunk:
-                data += chunk
-                last = time.time()
-        if len(data) != nbytes:
             raise ScreenshotError("截图数据不完整: %d/%d 字节" % (len(data), nbytes), desync=True)
     finally:
         try:

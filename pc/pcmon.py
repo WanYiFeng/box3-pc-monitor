@@ -439,66 +439,49 @@ class GpuReader:
             util = nv.nvmlDeviceGetUtilizationRates(h).gpu
             mem = nv.nvmlDeviceGetMemoryInfo(h)
             temp = nv.nvmlDeviceGetTemperature(h, nv.NVML_TEMPERATURE_GPU)
-            return int(util), int(temp), mem.used / GIB, mem.total / GIB
+            try:
+                pwr = nv.nvmlDeviceGetPowerUsage(h) / 1000.0
+            except Exception:
+                pwr = None
+            return int(util), int(temp), mem.used / GIB, mem.total / GIB, pwr
         except Exception:
             return None
 
 
-# ---- CPU / memory temperatures via AIDA64 shared memory -------------------
-# Windows has no unprivileged API for CPU package or DIMM temperatures.  AIDA64's
-# "External applications" shared-memory block exposes both (and reads the DDR5 SPD
-# hub for DIMM temps).  Enable it once in AIDA64:
-#   文件 -> 设置 -> 硬件监视 -> 外部应用程序 -> 启用共享内存
-# CPU <- TCPUPKG ("CPU Package"), fallback TCPU; RAM <- hottest TDIMM* module.
+# ---- CPU / memory temperatures + power via AIDA64 shared memory (optional) ----
+# Windows has no unprivileged API for CPU package / DIMM temperatures or CPU package
+# power.  If AIDA64 happens to be running with "External applications" shared memory
+# enabled (文件 -> 设置 -> 硬件监视 -> 外部应用程序 -> 启用共享内存) we read the
+# values from its "AIDA64_SensorValues" mapping:  TCPUPKG -> CPU temp, hottest
+# TDIMM* -> RAM temp, PCPUPKG -> CPU package power, PGPU1 -> GPU power.
+# The console never starts AIDA64 itself: without it CPU / RAM temp and CPU power
+# simply stay missing (GPU temp + power come from NVML, see GpuReader).
 # Readings that are missing are simply left out of the telemetry sample.
 TEMP_NONE = -100.0
 # keep in sync with MonitorTab.vue (TEMP_RULES) and firmware ui.c (TEMP_*_WARN/HOT)
 TEMP_WARN = {"cpu": 80.0, "gpu": 75.0, "ram": 55.0}
 TEMP_HOT = {"cpu": 90.0, "gpu": 85.0, "ram": 65.0}
-
-
-def find_aida64():
-    """Return the aida64.exe path in the usual install locations (Windows)."""
-    if os.name != "nt":
-        return None
-    bases = [os.environ.get(k) for k in ("ProgramFiles(x86)", "ProgramFiles", "ProgramW6432")]
-    cands = []
-    for base in bases:
-        if not base:
-            continue
-        cands += [
-            os.path.join(base, "AIDA64 Extreme完整版", "aida64.exe"),
-            os.path.join(base, "AIDA64 Extreme", "aida64.exe"),
-            os.path.join(base, "AIDA64 Business", "aida64.exe"),
-        ]
-        try:
-            cands += [os.path.join(base, d, "aida64.exe")
-                      for d in os.listdir(base) if d.lower().startswith("aida64")]
-        except OSError:
-            pass
-    for c in cands:
-        if os.path.isfile(c):
-            return c
-    return None
+# estimated power of everything except CPU package and GPU (board, RAM, SSDs/HDDs,
+# fans, peripherals) used for the "whole machine" reading
+PWR_BASE_W = 50.0
 
 
 class TempReader:
-    """CPU / memory temperatures from AIDA64's shared memory block (Windows).
+    """CPU / memory temperatures and CPU / GPU power (Windows).
 
-    read() -> (cpu_c, ram_c) as rounded ints, either may be None.
+    Sources AIDA64's shared memory block when AIDA64 is already running; never
+    launches it.  read() -> (cpu_c, ram_c), read_power() -> (cpu_w, gpu_w); each
+    value is a float or None.
     """
 
     SHM_NAME = "AIDA64_SensorValues"
-    SPAWN_COOLDOWN = 600.0
-    _ITEM = re.compile(r"<temp>\s*<id>([^<]*)</id>\s*<label>([^<]*)</label>"
-                       r"\s*<value>([^<]*)</value>\s*</temp>", re.I)
+    _ITEM = re.compile(r"<(?:temp|pwr)>\s*<id>([^<]*)</id>\s*<label>([^<]*)</label>"
+                       r"\s*<value>([^<]*)</value>", re.I)
 
     def __init__(self):
         self._k32 = None
         self._ct = None
         self._mbi = None
-        self._last_spawn = -1e9
-        self._no_spawn = bool(os.environ.get("BOX3_NO_AIDA"))
         if os.name != "nt":
             return
         try:
@@ -571,31 +554,32 @@ class TempReader:
         return (int(round(cpu)) if cpu is not None else None,
                 int(round(ram)) if ram is not None else None)
 
+    @staticmethod
+    def _pick_power(items):
+        cpu = items.get("PCPUPKG")
+        if cpu is None and ("PCPUIAC" in items or "PCPUGTC" in items):
+            cpu = items.get("PCPUIAC", 0.0) + items.get("PCPUGTC", 0.0)
+        gpu = items.get("PGPU1")
+        if cpu is not None and not (-5.0 <= cpu <= 500.0):
+            cpu = None
+        if gpu is not None and not (-5.0 <= gpu <= 1000.0):
+            gpu = None
+        return (round(float(cpu), 1) if cpu is not None else None,
+                round(float(gpu), 1) if gpu is not None else None)
+
     def read(self):
         items = self._read_items()
         if items:
             cpu, ram = self._pick(items)
             if cpu is not None or ram is not None:
                 return cpu, ram
-        self._maybe_spawn()
         return None, None
 
-    def _maybe_spawn(self):
-        """Start AIDA64 when its shared memory is missing (rate-limited)."""
-        if self._no_spawn or self._k32 is None:
-            return
-        now = time.time()
-        if now - self._last_spawn < self.SPAWN_COOLDOWN:
-            return
-        exe = find_aida64()
-        self._last_spawn = now
-        if not exe:
-            return
-        try:
-            print("未检测到 AIDA64 共享内存，正在启动 AIDA64 以读取温度: %s" % exe, flush=True)
-            os.startfile(exe)
-        except Exception as e:
-            print("启动 AIDA64 失败: %s（CPU / 内存温度将不可用）" % e, flush=True)
+    def read_power(self):
+        items = self._read_items()
+        if items:
+            return self._pick_power(items)
+        return None, None
 
 
 class DiskReader:
@@ -811,18 +795,23 @@ class Sampler:
         data["up"] = int(now - self.boot_time)
         data["host"] = self.host
 
+        ct = rt = cp = ap_gpu = None
         try:
             ct, rt = self.temps.read()
+            cp, ap_gpu = self.temps.read_power()
         except Exception:
-            ct, rt = None, None
+            pass
         if ct is not None:
             data["ctemp"] = ct
         if rt is not None:
             data["rtemp"] = rt
 
+        gp = ap_gpu
         g = self.gpu.read()
         if g is not None:
-            util, temp, vram_u, vram_t = g
+            util, temp, vram_u, vram_t = g[:4]
+            if len(g) > 4 and g[4] is not None:
+                gp = round(float(g[4]), 1)
             data.update({
                 "gpu": util,
                 "gtemp": temp,
@@ -830,6 +819,13 @@ class Sampler:
                 "vram_u": round(vram_u, 1),
                 "vram_t": round(vram_t, 1),
             })
+        if cp is not None:
+            data["cpup"] = cp
+        if gp is not None:
+            data["gpup"] = gp
+        if cp is not None or gp is not None:
+            # whole-machine estimate: CPU package + GPU + fixed base for the rest
+            data["pwr"] = round(PWR_BASE_W + (cp or 0.0) + (gp or 0.0), 1)
         return data
 
 
@@ -2013,6 +2009,8 @@ def status_line(d):
         s += "RAM %2d°C  " % d["rtemp"]
     if "gpu" in d:
         s += "GPU %3d%% %2d°C  " % (d["gpu"], d.get("gtemp", 0))
+    if "pwr" in d:
+        s += "PWR %dW  " % int(round(d["pwr"]))
     s += "NET v%s ^%s" % (fmt_speed(d.get("net_rx", 0)), fmt_speed(d.get("net_tx", 0)))
     return s
 

@@ -1,4 +1,4 @@
-/* main.c - BOX3 hub firmware (v1.5.20)
+/* main.c - BOX3 hub firmware (v1.5.21)
  *
  * Transports (same line protocol over all of them, replies go to the most
  * recently active one):
@@ -262,6 +262,9 @@ static bool parse_stats(const char *line, ui_stats_t *s)
     s->ctemp = -100.0f;
     s->gpu_temp = -100.0f;
     s->ram_temp = -100.0f;
+    s->cpu_pwr = -100.0f;
+    s->gpu_pwr = -100.0f;
+    s->sys_pwr = -100.0f;
     float v;
     if (!json_num(line, "cpu", &v)) return false;
     s->cpu = clampf(v, 0.0f, 100.0f);
@@ -284,6 +287,9 @@ static bool parse_stats(const char *line, ui_stats_t *s)
     json_str(line, "gpu_name", s->gpu_name, sizeof(s->gpu_name));
     json_num(line, "net_rx", &s->net_rx_bps);
     json_num(line, "net_tx", &s->net_tx_bps);
+    if (json_num(line, "cpup", &v)) s->cpu_pwr = v;
+    if (json_num(line, "gpup", &v)) s->gpu_pwr = v;
+    if (json_num(line, "pwr", &v)) s->sys_pwr = v;
     if (json_num(line, "disk", &v)) s->disk_pct = clampf(v, 0.0f, 100.0f);
     json_num(line, "disk_u", &s->disk_used_gb);
     json_num(line, "disk_t", &s->disk_total_gb);
@@ -920,6 +926,10 @@ static void ui_task(void *arg)
     memset(&local, 0, sizeof(local));
     local.ctemp = -100.0f;
     local.gpu_temp = -100.0f;
+    local.ram_temp = -100.0f;
+    local.cpu_pwr = -100.0f;
+    local.gpu_pwr = -100.0f;
+    local.sys_pwr = -100.0f;
 
     uint32_t last_seq = 0;
     bool bl_on = false;

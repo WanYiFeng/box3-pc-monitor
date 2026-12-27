@@ -563,17 +563,17 @@ static void fmt_speed(char *out, size_t n, float bps)
 {
     if (bps < 0.0f) bps = 0.0f;
     if (bps >= 1024.0f * 1024.0f * 1024.0f)
-        snprintf(out, n, "%.2f GB/s", bps / (1024.0f * 1024.0f * 1024.0f));
+        snprintf(out, n, "%.2fGB/s", bps / (1024.0f * 1024.0f * 1024.0f));
     else if (bps >= 1024.0f * 1024.0f * 100.0f)
-        snprintf(out, n, "%.0f MB/s", bps / (1024.0f * 1024.0f));
+        snprintf(out, n, "%.0fMB/s", bps / (1024.0f * 1024.0f));
     else if (bps >= 1024.0f * 1024.0f)
-        snprintf(out, n, "%.1f MB/s", bps / (1024.0f * 1024.0f));
+        snprintf(out, n, "%.1fMB/s", bps / (1024.0f * 1024.0f));
     else if (bps >= 1024.0f)
-        snprintf(out, n, "%.0f KB/s", bps / 1024.0f);
+        snprintf(out, n, "%.0fKB/s", bps / 1024.0f);
     else if (bps >= 100.0f)
-        snprintf(out, n, "%.0f B/s", bps);
+        snprintf(out, n, "%.0fB/s", bps);
     else
-        snprintf(out, n, "0 KB/s");
+        snprintf(out, n, "0KB/s");
 }
 
 static uint16_t speed_unit_color(float bps)
@@ -880,6 +880,18 @@ static void draw_metric_card(int x, int y, int w, int h, const char *label, uint
     draw_bar(x + 10, y + 56, w - 20, 6, pct, col);
 }
 
+/* CPU / GPU power tag in the top-right corner of a metric card: just "NN W" */
+static void draw_power_tag(int x, int y, int w, float pwr)
+{
+    char buf[16];
+    if (pwr > -50.0f) {
+        snprintf(buf, sizeof(buf), "%d W", (int)lroundf(pwr));
+        draw_text_right(x + w - 10, y + 4, &font_md, C_TXT, 255, buf);
+    } else {
+        draw_text_right(x + w - 10, y + 5, &font_sm, C_FAINT, 255, "-- W");
+    }
+}
+
 static void render_monitor(const ui_stats_t *st, int64_t now_ms)
 {
     char buf[40], sub[28];
@@ -887,30 +899,43 @@ static void render_monitor(const ui_stats_t *st, int64_t now_ms)
     fill_rect(0, 0, UI_W, UI_H, C_BG, 255);
     draw_top("电脑监控", C_CYAN, 0);
 
-    /* ---------------- network traffic strip (top) ---------------- */
+    /* ---------------- network + power strip (top) ---------------- */
     const int nx = 8, ny = 33, nw = 304, nh = 50;
     draw_card(nx, ny, nw, nh, 12);
 
-    draw_mixed(nx + 12, ny + 6, &font_md, C_GREEN, 255, "下载");
-    draw_arrow(nx + 12, ny + 27, 9, 12, false, C_GREEN);
+    /* three columns: download | upload | whole-machine power */
+    draw_mixed(nx + 8, ny + 6, &font_md, C_GREEN, 255, "下载");
+    draw_arrow(nx + 8, ny + 28, 9, 12, false, C_GREEN);
     fmt_speed(buf, sizeof(buf), U.net_rx);
-    draw_text(nx + 27, ny + 22, &font_lg, C_TXT, 255, buf);
+    draw_text(nx + 21, ny + 22, &font_lg, C_TXT, 255, buf);
 
-    fill_rect(nx + 156, ny + 9, 1, nh - 18, C_DIVIDER, 255);
+    fill_rect(nx + 104, ny + 9, 1, nh - 18, C_DIVIDER, 255);
 
-    draw_mixed(nx + 170, ny + 6, &font_md, C_PINK, 255, "上传");
-    draw_arrow(nx + 170, ny + 27, 9, 12, true, C_PINK);
+    draw_mixed(nx + 112, ny + 6, &font_md, C_PINK, 255, "上传");
+    draw_arrow(nx + 112, ny + 28, 9, 12, true, C_PINK);
     fmt_speed(buf, sizeof(buf), U.net_tx);
-    draw_text(nx + 185, ny + 22, &font_lg, C_TXT, 255, buf);
+    draw_text(nx + 125, ny + 22, &font_lg, C_TXT, 255, buf);
+
+    fill_rect(nx + 208, ny + 9, 1, nh - 18, C_DIVIDER, 255);
+
+    draw_mixed(nx + 216, ny + 6, &font_md, C_AMBER, 255, "整机功耗");
+    if (st->sys_pwr > -50.0f) {
+        snprintf(buf, sizeof(buf), "%d W", (int)lroundf(st->sys_pwr));
+        draw_text(nx + 216, ny + 22, &font_lg, C_TXT, 255, buf);
+    } else {
+        draw_text(nx + 216, ny + 24, &font_lg, C_FAINT, 255, "-- W");
+    }
 
     /* ---------------- 2x2 metric cards ---------------- */
     const int cw = 148, ch = 70, x1 = 8, x2 = 164, y1 = 88, y2 = 163;
 
     draw_metric_card(x1, y1, cw, ch, "处理器", C_CYAN, true, U.cpu, NULL, NULL,
                      true, st->ctemp, TEMP_CPU_WARN, TEMP_CPU_HOT);
+    draw_power_tag(x1, y1, cw, st->cpu_pwr);
 
     draw_metric_card(x2, y1, cw, ch, "显卡", C_VIOLET, st->has_gpu, U.gpu, NULL, "未检测到显卡",
                      true, st->gpu_temp, TEMP_GPU_WARN, TEMP_GPU_HOT);
+    draw_power_tag(x2, y1, cw, st->gpu_pwr);
 
     if (st->ram_total_gb >= 100.0f)
         snprintf(sub, sizeof(sub), "%.0f/%.0f GB", st->ram_used_gb, st->ram_total_gb);

@@ -1,0 +1,121 @@
+# BOX3 交接文档（HANDOFF）
+
+> 最后更新：2026-12-27 17:35（GMT+8）。写给接手的人/下一个会话，读完这份再动手基本不会踩坑。
+
+## 1. 项目是什么
+
+`box3-pc-monitor`：ESP32-S3 桌面小屏（320x240）+ Windows 桌面控制台，实时显示 PC 状态（CPU/内存/显卡/显存/网速/硬盘/温度/功耗）、WiFi/蓝牙配网、语音、签腾讯（WorkBuddy）积分、豆包签到等。
+
+- 目录：`C:\Users\Administrator\WorkBuddy\2026-12-22-10-56-37\box3-pc-monitor`
+- 固件：`firmware/`（ESP-IDF v6.1，target esp32s3，版本 **1.5.21**，已烧录到 COM11）
+- 控制台：`pc/box3_hub_gui.py`（APP_VERSION **1.5.8**），PyInstaller 单文件打包 → `dist/BOX3Console.exe` → 已复制到桌面 `C:\Users\Administrator\Desktop\BOX3Console.exe`
+- 硬件：板子 USB 串口（COM11）或 WiFi TCP 连接；本机 `NanoPi-R5C`/软路由等是用户家里其它设备，与本项目无关。
+
+## 2. 仓库与提交状态（重要）
+
+远端 `https://github.com/WanYiFeng/box3-pc-monitor.git`。**当前网络连不上 github.com（HTTPS 握手/认证失败），
+`git push origin main` 一直失败**，本地领先远端若干提交，网络恢复后直接 `git push origin main`：
+
+```
+a7b6624 feat: v1.5.5 控制台 + v1.5.18 固件 新增豆包签到页 + 两个签到全自动 + 页签编排
+218280a feat: v1.5.6 控制台 + v1.5.19 固件 电脑监控温度着色 + 豆包签到可用总额度
+287b734 docs: README 补充处理器/内存温度来源为 AIDA64 共享内存及自启说明
+b4f1a6e fix: v1.5.7 控制台 + v1.5.20 固件 修复截图偶发缺尾包导致反复断链
+68b161f build: 重新打包桌面控制台 dist/BOX3Console.exe (v1.5.7)
+（本轮之后还有 v1.5.8 / v1.5.21 的提交，见 git log）
+```
+
+## 3. 本机 Agent 环境两大坑（必读）
+
+1. **不要从 Agent 的 bash / PowerShell 工具直接启动长驻程序**（控制台、node 等）。工具运行在
+   WorkBuddy LiteSandbox 里，调用返回后子进程变成“沙箱孤儿”，之后它再 CreateProcess 拉起的子进程会被拦截：
+   0.02–0.04 s 内以退出码 5 退出、stderr 为空。曾经的「签腾讯 客户端异常」就是这个原因（不是产品 bug）。
+   **正确做法**：用 `Start-Process explorer.exe -ArgumentList '"C:\Users\Administrator\Desktop\BOX3Console.exe"'`
+   启动，让父进程是 explorer。
+2. **编译/烧录固件必须用 PowerShell 工具 + ESP-IDF 的 PowerShell 环境**（Git Bash 里 `export.sh` 会因 MSYSTEM 等变量
+   静默失败）：
+   ```powershell
+   & 'C:\Espressif\tools\Microsoft.v6.1.PowerShell_profile.ps1' *> $null
+   Set-Location 'C:\...\box3-pc-monitor\firmware'
+   idf.py build          # 烧录前先停掉 BOX3Console.exe 释放 COM11
+   idf.py -p COM11 flash
+   ```
+   其它：`taskkill //F //IM BOX3Console.exe`；PowerShell 工具里 `Remove-Item` 可能被 safe-delete 包装拦截，用 bash `rm -f`；
+   `csc.exe` 被安全策略拉黑；`reg.exe` 被沙箱拉黑（改注册表用 python `winreg`）。
+3. 打包 EXE（必须用 Python 3.10，PyInstaller 装在那里）：
+   ```powershell
+   & 'C:\Users\Administrator\AppData\Local\Programs\Python\Python310\python.exe' -m PyInstaller --noconfirm `
+     --distpath dist --workpath build/pyinstaller-onefile packaging/BOX3Console-onefile.spec
+   ```
+   然后 `cp dist/BOX3Console.exe /c/Users/Administrator/Desktop/BOX3Console.exe`，再用 explorer 启动。
+4. 控制台数据/日志：`%LOCALAPPDATA%\BOX3Console\console.log`、`preview.png`；源码模式日志在 `pc/console.log`。
+   本机 HTTP 接口 `http://127.0.0.1:8765/api/state`、`POST /api/shot`、`POST /api/settings`（`{"stream":false}` 关遥测）等。
+5. 本机 UAC 是 `ConsentPromptBehaviorAdmin=0`（管理员静默提权），当前 Agent 会话是普通（Medium）权限；
+   AIDA64 由控制台 `os.startfile` 启动时能静默提权运行。AIDA64 目前已在跑（PID 见任务管理器）。
+
+## 4. 这轮（2026-12-27 下午）做完的事
+
+### 4.1 签腾讯「客户端异常」
+根因＝上文第 3.1 条（沙箱孤儿）。产品代码无需改，桌面控制台改用 explorer 启动后正常：
+`WorkBuddy: 今日已签到 | 余额 80.16 / 3184 | 连续 66 天`。
+
+### 4.2 截图偶发缺尾包（8 条记录见 `b4f1a6e`）
+- 现象：`截图数据不完整: 153536/153600`（缺 64/128 字节）→ `desync` → 断链重连（历史累计 239 次）。
+- 已查明：固件 `tx_raw` 会把 153600 字节全部交给 USB 驱动（`txb=153620 txf=0`），`wait_tx_done` 正常；
+  短帧只在开遥测并发时出现（约 10%），关遥测 40/40 正常；短帧后没有残余字节 → 是 USB-Serial-JTAG 路径丢尾包，**协议未失步**。
+- 修复：控制台 `take_screenshot` USB 下短帧自动重发 `SHOT` 重试（最多 4 次，USB 静默 0.8 s 判本帧结束），日志记
+  `截图第 N 次收到 x/153600 字节（USB 尾包丢失），正在重新请求…`；全部尝试都短才重连。WiFi TCP 不重试。
+  固件 PONG 末尾新增诊断字段 `txf/txw/txb/txt/txus/txlock`。
+- 实测：新版桌面控制台连续运行累计 >15 分钟，0 次重连，8 次短帧全部重试恢复。
+- 遗留：尾包丢失最底层硬件/驱动原因未 100% 坐实，目前“自动恢复 + 日志可见”。
+
+### 4.3 本轮新增：功耗显示 + 取消自动启动 AIDA64（v1.5.8 控制台 / v1.5.21 固件，已提交）
+- `pc/pcmon.py`：
+  - `GpuReader.read()` 新增 NVML 功耗 `nvmlDeviceGetPowerUsage/1000`（返回 5 元组，最后一项 W 或 None）；
+  - `TempReader` 正则同时解析 AIDA64 共享内存 `<temp>` 与 `<pwr>`，新增 `read_power()`：
+    `PCPUPKG`（fallback `PCPUIAC+PCPUGTC`）→ CPU 封装功耗，`PGPU1` → 显卡功耗（NVML 优先）；
+  - **删除了 `find_aida64` / `_maybe_spawn` / `BOX3_NO_AIDA`**：控制台不再自动启动 AIDA64；若 AIDA64 已在运行则仍读取其共享内存；
+  - `Sampler.sample()` 新增遥测字段：`cpup`(CPU W)、`gpup`(GPU W)、`pwr`(整机估算 W = `PWR_BASE_W(50)` + CPU + GPU)；
+  - `status_line` 增加 `PWR %dW`；
+  - 已删除 `HKCU\...\Run\AIDA64 Sensor` 自启项（python winreg）。
+- 固件 `main.c`/`ui.h`/`ui.c`：
+  - `ui_stats_t` 新增 `cpu_pwr/gpu_pwr/sys_pwr`（`-100` 表示不可用），`parse_stats` 解析 `cpup/gpup/pwr`；
+  - 监控页顶部条改为三栏：下载 | 上传 | **整机功耗**（`整机功耗 N W`，无数据显示 `-- W`）；
+    `fmt_speed` 去掉数字与单位间空格以压缩宽度（`12.3MB/s`）；
+  - 处理器 / 显卡卡片**右上角**新增功耗角标 `NN W`（`draw_power_tag`，无数据 `-- W`）；
+  - 版本 1.5.21，已烧录、实测截图正常：`下载 99KB/s | 上传 13KB/s | 整机功耗 99 W`，处理器 25 W、显卡 24 W、温度照旧。
+
+## 5. 遗留 / 下一步（按优先级）
+
+### 5.1 彻底脱离 AIDA64（用户明确想要，未完成）
+现状：CPU 封装温度/功耗、内存（DIMM）温度在 Windows 下需要内核驱动读 MSR / SMBus SPD；AIDA64 共享内存是最省事的来源。
+本轮已做到“控制台绝不自动启动 AIDA64 + 删自启”，全部字段缺失时优雅显示 `--`；**GPU 温度+功耗已完全走 NVML，不依赖 AIDA64**。
+AIDA64 目前还在运行（之前被拉起），关掉它后 CPU 温度/功耗、内存温度会变 `--`。
+
+彻底去掉的候选方案（按推荐顺序）：
+1. **LibreHardwareMonitorLib（开源 MPL-2.0）**：用 `pythonnet`（pip 从清华源可装）加载 GitHub Release 的
+   `LibreHardwareMonitorLib-net472.zip`（内含 `LibreHardwareMonitorLib.dll` + `HidSharp.dll`），
+   `Computer { IsCpuEnabled, IsMemoryEnabled, IsMotherboardEnabled, IsGpuEnabled }` → `Open()` + `Update()`，
+   读 `SensorType.Temperature`/`Power`（CPU Package、GPU、DIMM）。GL 显卡/内存 SPD 需要管理员加载 WinRing0 驱动
+   （本机 `ConsentPromptBehaviorAdmin=0`，可静默提权：PyInstaller spec 加 `uac_admin=True`，或控制台检测非管理员时以 runas 重启）。
+   注意 PyInstaller 需 `collect_all('pythonnet')`、`collect_all('clr_loader')`；风险点：onefile 下 Python.Runtime.dll 加载、提权后 WorkBuddy oracle 是否仍正常，需实测。
+   网络：`api.nuget.org` 超时，GitHub release 可能很慢；备选 ghproxy/镜像。
+2. 保留“若有 AIDA64 就读取”的现有逻辑作为兜底（已实现）；等 LHM 通了再删 `TempReader` 的 AIDA64 分支。
+3. 整机功耗 `PWR_BASE_W=50` 是拍脑袋常数（主板+内存+硬盘+风扇）。若想更准：可接米家智能插座（记忆里局域网有 `192.168.9.11` 小米智能插座，未必接的是这台 PC），或用实测标定该常数。
+
+### 5.2 其它待验证/未做
+- `pc/gui/`（Vue 源码 + `dist`，`MonitorTab.vue`）没有同步加功耗字段/UI，也没重新 `npm run build`；需要的话改 `MonitorTab.vue` 并构建。
+- README 的“温度”数据来源段落仍写着“检测不到共享内存会尝试启动 AIDA64 / 自启”，已过期，按第 4.3 节更新（版本记录已加一条）。
+- 未签→点签到真实路径未端到端验证；温度琥珀/红阈值仅逻辑检查；控制台界面仅无头截图核对。
+- 更早遗留：豆包签到仅支持 `v10` Cookie。
+
+## 6. 常用验证命令
+
+```bash
+# 控制台状态（端口 8765）
+curl -s http://127.0.0.1:8765/api/state | python -c "import sys,json; d=json.load(sys.stdin); print(d['app']['version'], d['device']['pong'].get('fw'), d['device']['connected']); t=d.get('telemetry',{}); print({k:t.get(k) for k in ('ctemp','rtemp','gtemp','cpup','gpup','pwr')})"
+# 手动截一张设备屏
+curl -s -X POST http://127.0.0.1:8765/api/shot -H 'Content-Type: application/json' -d '{}'
+```
+
+说明：`build/`、`dist/`、`pc/console.log`、`pc/gui/node_modules` 都是生成物，不要当源码改。

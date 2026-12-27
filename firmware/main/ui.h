@@ -37,6 +37,9 @@ typedef struct {
     char     gpu_name[24];
     float    net_rx_bps;        /* download bytes per second */
     float    net_tx_bps;        /* upload bytes per second */
+    float    cpu_pwr;           /* CPU package power (W), < -50 => not available */
+    float    gpu_pwr;           /* GPU power (W), < -50 => not available */
+    float    sys_pwr;           /* whole-machine power estimate (W), < -50 => n/a */
     float    disk_pct;
     float    disk_used_gb, disk_total_gb;
     uint8_t  disk_count;       /* 0..UI_MAX_DISKS rows in disks[] (disk page) */

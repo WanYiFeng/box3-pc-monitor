@@ -444,6 +444,160 @@ class GpuReader:
             return None
 
 
+# ---- CPU / memory temperatures via AIDA64 shared memory -------------------
+# Windows has no unprivileged API for CPU package or DIMM temperatures.  AIDA64's
+# "External applications" shared-memory block exposes both (and reads the DDR5 SPD
+# hub for DIMM temps).  Enable it once in AIDA64:
+#   文件 -> 设置 -> 硬件监视 -> 外部应用程序 -> 启用共享内存
+# CPU <- TCPUPKG ("CPU Package"), fallback TCPU; RAM <- hottest TDIMM* module.
+# Readings that are missing are simply left out of the telemetry sample.
+TEMP_NONE = -100.0
+# keep in sync with MonitorTab.vue (TEMP_RULES) and firmware ui.c (TEMP_*_WARN/HOT)
+TEMP_WARN = {"cpu": 80.0, "gpu": 75.0, "ram": 55.0}
+TEMP_HOT = {"cpu": 90.0, "gpu": 85.0, "ram": 65.0}
+
+
+def find_aida64():
+    """Return the aida64.exe path in the usual install locations (Windows)."""
+    if os.name != "nt":
+        return None
+    bases = [os.environ.get(k) for k in ("ProgramFiles(x86)", "ProgramFiles", "ProgramW6432")]
+    cands = []
+    for base in bases:
+        if not base:
+            continue
+        cands += [
+            os.path.join(base, "AIDA64 Extreme完整版", "aida64.exe"),
+            os.path.join(base, "AIDA64 Extreme", "aida64.exe"),
+            os.path.join(base, "AIDA64 Business", "aida64.exe"),
+        ]
+        try:
+            cands += [os.path.join(base, d, "aida64.exe")
+                      for d in os.listdir(base) if d.lower().startswith("aida64")]
+        except OSError:
+            pass
+    for c in cands:
+        if os.path.isfile(c):
+            return c
+    return None
+
+
+class TempReader:
+    """CPU / memory temperatures from AIDA64's shared memory block (Windows).
+
+    read() -> (cpu_c, ram_c) as rounded ints, either may be None.
+    """
+
+    SHM_NAME = "AIDA64_SensorValues"
+    SPAWN_COOLDOWN = 600.0
+    _ITEM = re.compile(r"<temp>\s*<id>([^<]*)</id>\s*<label>([^<]*)</label>"
+                       r"\s*<value>([^<]*)</value>\s*</temp>", re.I)
+
+    def __init__(self):
+        self._k32 = None
+        self._ct = None
+        self._mbi = None
+        self._last_spawn = -1e9
+        self._no_spawn = bool(os.environ.get("BOX3_NO_AIDA"))
+        if os.name != "nt":
+            return
+        try:
+            import ctypes
+            k = ctypes.WinDLL("kernel32", use_last_error=True)
+            k.OpenFileMappingW.restype = ctypes.c_void_p
+            k.OpenFileMappingW.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_wchar_p]
+            k.MapViewOfFile.restype = ctypes.c_void_p
+            k.MapViewOfFile.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
+                                        ctypes.c_uint32, ctypes.c_size_t]
+            k.UnmapViewOfFile.argtypes = [ctypes.c_void_p]
+            k.CloseHandle.argtypes = [ctypes.c_void_p]
+            k.VirtualQuery.restype = ctypes.c_size_t
+            k.VirtualQuery.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]
+
+            class _MBI(ctypes.Structure):
+                _fields_ = [("BaseAddress", ctypes.c_void_p),
+                            ("AllocationBase", ctypes.c_void_p),
+                            ("AllocationProtect", ctypes.c_uint32),
+                            ("PartitionId", ctypes.c_uint16),
+                            ("RegionSize", ctypes.c_size_t),
+                            ("State", ctypes.c_uint32),
+                            ("Protect", ctypes.c_uint32),
+                            ("Type", ctypes.c_uint32)]
+            self._k32, self._ct, self._mbi = k, ctypes, _MBI()
+        except Exception:
+            self._k32 = None
+
+    def _read_items(self):
+        k, ct = self._k32, self._ct
+        if k is None:
+            return None
+        h = k.OpenFileMappingW(4, 0, self.SHM_NAME)          # FILE_MAP_READ
+        if not h:
+            return None
+        try:
+            p = k.MapViewOfFile(h, 4, 0, 0, 0)
+            if not p:
+                return None
+            try:
+                size = k.VirtualQuery(p, ct.byref(self._mbi), ct.sizeof(self._mbi))
+                n = self._mbi.RegionSize if size else 4096
+                raw = ct.string_at(p, min(int(n), 65536))
+            finally:
+                k.UnmapViewOfFile(p)
+        finally:
+            k.CloseHandle(h)
+        txt = raw.split(b"\x00", 1)[0].decode("latin-1", "ignore")
+        items = {}
+        for m in self._ITEM.finditer(txt):
+            try:
+                items[m.group(1).strip()] = float(m.group(3))
+            except ValueError:
+                pass
+        return items
+
+    @staticmethod
+    def _pick(items):
+        cpu = None
+        for k in ("TCPUPKG", "TCPU", "TCPUIAC", "TCPU1PKG"):
+            if k in items:
+                cpu = items[k]
+                break
+        dimms = [v for k, v in items.items() if k.startswith("TDIMM")]
+        ram = max(dimms) if dimms else None
+        if cpu is not None and not (-20.0 <= cpu <= 130.0):
+            cpu = None
+        if ram is not None and not (-20.0 <= ram <= 110.0):
+            ram = None
+        return (int(round(cpu)) if cpu is not None else None,
+                int(round(ram)) if ram is not None else None)
+
+    def read(self):
+        items = self._read_items()
+        if items:
+            cpu, ram = self._pick(items)
+            if cpu is not None or ram is not None:
+                return cpu, ram
+        self._maybe_spawn()
+        return None, None
+
+    def _maybe_spawn(self):
+        """Start AIDA64 when its shared memory is missing (rate-limited)."""
+        if self._no_spawn or self._k32 is None:
+            return
+        now = time.time()
+        if now - self._last_spawn < self.SPAWN_COOLDOWN:
+            return
+        exe = find_aida64()
+        self._last_spawn = now
+        if not exe:
+            return
+        try:
+            print("未检测到 AIDA64 共享内存，正在启动 AIDA64 以读取温度: %s" % exe, flush=True)
+            os.startfile(exe)
+        except Exception as e:
+            print("启动 AIDA64 失败: %s（CPU / 内存温度将不可用）" % e, flush=True)
+
+
 class DiskReader:
     """Per-volume capacity + physical-disk read/write speed (for the device disk page).
 
@@ -584,6 +738,7 @@ class Sampler:
         host = "".join(ch for ch in host if 32 <= ord(ch) < 127)[:18]
         self.host = host or "PC"
         self.gpu = GpuReader()
+        self.temps = TempReader()
         self.disks = DiskReader()
         self.boot_time = psutil.boot_time()
         self._prev_net = None
@@ -655,6 +810,15 @@ class Sampler:
             data["disks"] = []
         data["up"] = int(now - self.boot_time)
         data["host"] = self.host
+
+        try:
+            ct, rt = self.temps.read()
+        except Exception:
+            ct, rt = None, None
+        if ct is not None:
+            data["ctemp"] = ct
+        if rt is not None:
+            data["rtemp"] = rt
 
         g = self.gpu.read()
         if g is not None:
@@ -1031,7 +1195,7 @@ class WbWorker:
 def _db_err_snapshot(status, ok=0):
     return {
         "ok": ok, "valid": 0, "today": 0, "checked": 0,
-        "daily": 0, "earned": 0, "status": status[:16],
+        "daily": 0, "earned": 0, "total": 0, "plan": 0, "gift": 0, "status": status[:16],
         "upd": time.strftime("%H:%M:%S"),
     }
 
@@ -1100,8 +1264,9 @@ class DbWorker:
             except Exception:
                 pass
             if snap.get("valid"):
-                log("豆包工作: %s | 累计 %d 点 | 每日 +%d"
-                    % (snap["status"], snap["earned"], snap["daily"]))
+                log("豆包工作: %s | 可用 %d 点（套餐 %d + 赠送 %d）| 累计 %d 点 | 每日 +%d"
+                    % (snap["status"], snap.get("total", 0), snap.get("plan", 0),
+                       snap.get("gift", 0), snap["earned"], snap["daily"]))
         finally:
             self._busy.release()
 
@@ -1805,6 +1970,10 @@ def fmt_speed(bps):
 
 def status_line(d):
     s = "CPU %5.1f%%  RAM %4.1f%%  " % (d.get("cpu", 0), d.get("ram", 0))
+    if "ctemp" in d:
+        s += "CPU %2d°C  " % d["ctemp"]
+    if "rtemp" in d:
+        s += "RAM %2d°C  " % d["rtemp"]
     if "gpu" in d:
         s += "GPU %3d%% %2d°C  " % (d["gpu"], d.get("gtemp", 0))
     s += "NET v%s ^%s" % (fmt_speed(d.get("net_rx", 0)), fmt_speed(d.get("net_tx", 0)))

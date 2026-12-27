@@ -29,6 +29,7 @@ typedef struct {
     float    ctemp;             /* cpu package temp, < -50 => not available */
     float    ram_pct;
     float    ram_used_gb, ram_total_gb;
+    float    ram_temp;          /* memory (DIMM) temp, < -50 => not available */
     bool     has_gpu;
     float    gpu_pct;
     float    gpu_temp;          /* < -50 => not available */
@@ -101,6 +102,9 @@ typedef struct {
     bool  loading;          /* query in flight */
     int   daily;            /* today's reward (credits) */
     int   earned;           /* cumulative credits earned */
+    int   total;            /* available total credits (plan + gift) */
+    int   plan;             /* remaining plan credits */
+    int   gift;             /* remaining gifted credits */
     bool  today;            /* already checked in today */
     bool  checked_now;      /* this refresh performed a check-in */
     char  status[64];       /* status line, UTF-8 Chinese */

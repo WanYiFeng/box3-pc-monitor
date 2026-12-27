@@ -14,6 +14,10 @@ const refreshInput = ref(refreshMin.value)
 watch(refreshMin, (v) => { refreshInput.value = v })
 
 const earned = computed(() => Math.max(0, Math.round(Number(db.value?.earned) || 0)))
+const total = computed(() => Math.max(0, Math.round(Number(db.value?.total) || 0)))
+const plan = computed(() => Math.max(0, Math.round(Number(db.value?.plan) || 0)))
+const gift = computed(() => Math.max(0, Math.round(Number(db.value?.gift) || 0)))
+const hasTotal = computed(() => total.value > 0 || plan.value > 0 || gift.value > 0)
 const daily = computed(() => Math.max(0, Math.round(Number(db.value?.daily) || 0)))
 const today = computed(() => !!(db.value && db.value.today))
 const checked = computed(() => !!(db.value && db.value.checked))
@@ -96,9 +100,9 @@ const badStatus = computed(() => {
 
         <div class="wb-hero">
           <div>
-            <div class="wb-label">累计获得额度</div>
+            <div class="wb-label">可用总额度<span v-if="hasTotal" style="margin-left: 8px; color: var(--faint)">套餐 {{ plan }} + 赠送 {{ gift }}</span></div>
             <div class="wb-balance">
-              <span class="big">{{ earned }}</span>
+              <span class="big">{{ hasTotal ? total : earned }}</span>
               <span class="cur">点</span>
             </div>
           </div>
@@ -108,7 +112,7 @@ const badStatus = computed(() => {
           </div>
         </div>
         <div class="row mt-8" style="font-size: 12px; color: var(--faint)">
-          <span>签到入口：豆包工作「免费用豆包工作」活动页（www.doubao.com/pc/agent-explore）</span>
+          <span>累计获得额度 {{ earned }} 点 · 签到入口：豆包工作「免费用豆包工作」活动页（www.doubao.com/pc/agent-explore）</span>
           <div class="spacer"></div>
           <span>最近同步：{{ db.ts ? fmtDateTime(db.ts) : '—' }}</span>
         </div>

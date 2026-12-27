@@ -597,6 +597,17 @@ a { color: var(--cyan); text-decoration: none; }
 .metric-tag { font-size: 11px; color: var(--faint); }
 .metric-value { margin-top: 12px; font-size: 34px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .metric-value small { font-size: 15px; font-weight: 600; color: var(--dim); margin-left: 3px; letter-spacing: 0; }
+.metric-main { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; margin-top: 12px; }
+.metric-main .metric-value { margin-top: 0; }
+.metric-temp { display: flex; flex-direction: column; align-items: flex-end; line-height: 1; text-align: right; cursor: default; }
+.metric-temp-cap { font-size: 11px; color: var(--faint); letter-spacing: 0.06em; margin-bottom: 3px; }
+.metric-temp-num { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; line-height: 1; font-variant-numeric: tabular-nums; }
+.metric-temp-num small { font-size: 12px; font-weight: 600; margin-left: 1px; opacity: 0.85; }
+.metric-temp.ok { color: var(--green); }
+.metric-temp.warn { color: var(--amber); }
+.metric-temp.hot { color: var(--red); }
+.metric-temp.off { color: var(--faint); }
+.metric-temp.off .metric-temp-num { font-size: 20px; font-weight: 600; }
 .metric-sub { margin-top: 5px; font-size: 12px; color: var(--faint); min-height: 18px; }
 
 .bar { height: 7px; border-radius: 99px; background: rgba(148, 163, 184, 0.14); overflow: hidden; margin-top: 12px; }

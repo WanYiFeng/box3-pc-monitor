@@ -1,4 +1,4 @@
-/* main.c - BOX3 hub firmware (v1.5.18)
+/* main.c - BOX3 hub firmware (v1.5.19)
  *
  * Transports (same line protocol over all of them, replies go to the most
  * recently active one):
@@ -248,6 +248,7 @@ static bool parse_stats(const char *line, ui_stats_t *s)
     memset(s, 0, sizeof(*s));
     s->ctemp = -100.0f;
     s->gpu_temp = -100.0f;
+    s->ram_temp = -100.0f;
     float v;
     if (!json_num(line, "cpu", &v)) return false;
     s->cpu = clampf(v, 0.0f, 100.0f);
@@ -259,6 +260,7 @@ static bool parse_stats(const char *line, ui_stats_t *s)
     if (json_num(line, "ram", &v)) s->ram_pct = clampf(v, 0.0f, 100.0f);
     json_num(line, "ram_u", &s->ram_used_gb);
     json_num(line, "ram_t", &s->ram_total_gb);
+    if (json_num(line, "rtemp", &v)) s->ram_temp = v;
     if (json_num(line, "gpu", &v)) {
         s->has_gpu = true;
         s->gpu_pct = clampf(v, 0.0f, 100.0f);
@@ -315,6 +317,9 @@ static void handle_db(const char *json)
     db.ok = json_num(json, "ok", &v) && v > 0.5f;
     if (json_num(json, "daily", &v)) db.daily = (int)(v + 0.5f);
     if (json_num(json, "earned", &v)) db.earned = (int)(v + 0.5f);
+    if (json_num(json, "total", &v)) db.total = (int)(v + 0.5f);
+    if (json_num(json, "plan", &v)) db.plan = (int)(v + 0.5f);
+    if (json_num(json, "gift", &v)) db.gift = (int)(v + 0.5f);
     if (json_num(json, "today", &v)) db.today = v > 0.5f;
     if (json_num(json, "checked", &v)) db.checked_now = v > 0.5f;
     json_str(json, "status", db.status, sizeof(db.status));

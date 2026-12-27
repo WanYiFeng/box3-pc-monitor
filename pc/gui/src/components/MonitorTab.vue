@@ -42,25 +42,58 @@ function diskColor(p) {
   return 'green'
 }
 
+// 温度阈值（与 pc/pcmon.py TEMP_WARN/TEMP_HOT、firmware ui.c 保持一致）
+// 正常 < warn ≤ 偏高 < hot ≤ 过热
+const TEMP_RULES = {
+  cpu: { warn: 80, hot: 90 },
+  gpu: { warn: 75, hot: 85 },
+  ram: { warn: 55, hot: 65 },
+}
+function tempOf(raw) {
+  // pcmon 用 -100 (TEMP_NONE) 表示不可用；缺失 / 非数字同样视为无传感器
+  if (raw === undefined || raw === null) return null
+  const v = Number(raw)
+  if (!Number.isFinite(v) || v <= -50) return null
+  return Math.round(v)
+}
+function tempLevel(key, t) {
+  const r = TEMP_RULES[key]
+  if (t === null || !r) return 'off'
+  if (t >= r.hot) return 'hot'
+  if (t >= r.warn) return 'warn'
+  return 'ok'
+}
+function withTemp(card, key, raw) {
+  const t = tempOf(raw)
+  const r = TEMP_RULES[key]
+  card.hasTemp = true
+  card.temp = t
+  card.tempLevel = tempLevel(key, t)
+  card.tempHint = t === null
+    ? '未检测到温度传感器：CPU / 内存温度需要运行 AIDA64 并开启共享内存，显卡温度需要 NVIDIA 驱动'
+    : ('温度 ' + t + '°C · 合理范围 < ' + r.warn + '°C，≥ ' + r.hot + '°C 过热')
+  return card
+}
+
 const cards = computed(() => {
   const d = t.value
   const list = [
-    {
+    withTemp({
       key: 'cpu', label: '处理器', cls: keyColor(d.cpu), icon: 'cpu',
       value: fmtNum(d.cpu, 1), unit: '%', pct: clampPct(d.cpu),
       sub: d.freq ? (Math.round(d.freq) + ' MHz') : ''
-    },
-    {
+    }, 'cpu', d.ctemp),
+    withTemp({
       key: 'gpu', label: '显卡', cls: hasGpu.value ? keyColor(d.gpu) : 'violet', icon: 'gpu',
       value: hasGpu.value ? fmtNum(d.gpu, 0) : '—', unit: hasGpu.value ? '%' : '',
       pct: hasGpu.value ? clampPct(d.gpu) : 0,
-      sub: hasGpu.value ? ((d.gpu_name || 'NVIDIA') + (d.gtemp > 0 ? ' · ' + d.gtemp + '°C' : '')) : '未检测到 NVIDIA 显卡'
-    },
-    {
+      sub: hasGpu.value ? (d.gpu_name || 'NVIDIA') : '未检测到 NVIDIA 显卡'
+    }, 'gpu', hasGpu.value ? d.gtemp : null),
+    withTemp({
       key: 'ram', label: '内存', cls: keyColor(d.ram), icon: 'ram',
       value: fmtNum(d.ram, 1), unit: '%', pct: clampPct(d.ram),
       sub: (d.ram_u !== undefined ? fmtNum(d.ram_u, 1) + ' / ' + fmtNum(d.ram_t, 1) + ' GB' : '')
-    },
+    }, 'ram', d.rtemp),
     {
       key: 'vram', label: '显存', cls: hasGpu.value ? keyColor(vramPct.value) : 'violet', icon: 'vram',
       value: hasGpu.value ? fmtNum(vramPct.value, 0) : '—', unit: hasGpu.value ? '%' : '',
@@ -70,6 +103,12 @@ const cards = computed(() => {
   ]
   return list
 })
+
+const temps = computed(() => ({
+  cpu: tempOf(t.value.ctemp),
+  gpu: hasGpu.value ? tempOf(t.value.gtemp) : null,
+  ram: tempOf(t.value.rtemp),
+}))
 </script>
 
 <template>
@@ -121,7 +160,13 @@ const cards = computed(() => {
             </div>
             <span class="metric-tag">{{ c.key.toUpperCase() }}</span>
           </div>
-          <div class="metric-value">{{ c.value }}<small v-if="c.unit">{{ c.unit }}</small></div>
+          <div class="metric-main">
+            <div class="metric-value">{{ c.value }}<small v-if="c.unit">{{ c.unit }}</small></div>
+            <div v-if="c.hasTemp" class="metric-temp" :class="c.tempLevel" :title="c.tempHint">
+              <span class="metric-temp-cap">温度</span>
+              <span class="metric-temp-num">{{ c.temp === null ? '--' : c.temp }}<small>°C</small></span>
+            </div>
+          </div>
           <div class="metric-sub">{{ c.sub }}</div>
           <div class="bar"><i :style="{ width: c.pct + '%' }"></i></div>
         </div>
@@ -190,8 +235,9 @@ const cards = computed(() => {
           <div class="info-row"><span class="k">显卡</span><span class="v">{{ hasGpu ? (t.gpu_name || 'NVIDIA') : '未检测到 NVIDIA 显卡（NVML 不可用）' }}</span></div>
           <div class="info-row"><span class="k">内存</span><span class="v">{{ fmtNum(t.ram_u, 1) }} / {{ fmtNum(t.ram_t, 1) }} GB（{{ fmtNum(t.ram, 1) }}%）</span></div>
           <div class="info-row" v-if="hasGpu"><span class="k">显存</span><span class="v">{{ fmtNum(t.vram_u, 1) }} / {{ fmtNum(t.vram_t, 1) }} GB（{{ fmtNum(vramPct, 0) }}%）</span></div>
+          <div class="info-row"><span class="k">温度</span><span class="v">处理器 {{ temps.cpu === null ? '—' : temps.cpu + '°C' }} · 显卡 {{ temps.gpu === null ? '—' : temps.gpu + '°C' }} · 内存 {{ temps.ram === null ? '—' : temps.ram + '°C' }}<span class="text-faint">（CPU / 内存来自 AIDA64 共享内存，显卡来自 NVIDIA NVML；阈值 处理器 {{ TEMP_RULES.cpu.warn }}/{{ TEMP_RULES.cpu.hot }}°C · 显卡 {{ TEMP_RULES.gpu.warn }}/{{ TEMP_RULES.gpu.hot }}°C · 内存 {{ TEMP_RULES.ram.warn }}/{{ TEMP_RULES.ram.hot }}°C）</span></span></div>
           <div class="info-row" v-if="disks.length"><span class="k">硬盘</span><span class="v">{{ disks.map((d) => d.n + '（' + fmtNum(d.p, 1) + '%）').join('、') }}</span></div>
-          <div class="info-row"><span class="k">设备端展示</span><span class="v">顶部下载 / 上传网速 + 处理器 / 显卡 / 内存 / 显存四卡片 + 连接状态；电脑监控左侧「硬盘」负一屏显示各盘容量占用与读写速度（每屏 6 块，上下滑动翻页）</span></div>
+          <div class="info-row"><span class="k">设备端展示</span><span class="v">顶部下载 / 上传网速 + 处理器 / 显卡 / 内存 / 显存四卡片（处理器、显卡、内存卡片右侧显示温度，正常绿 / 偏高琥珀 / 过高红）+ 连接状态；电脑监控左侧「硬盘」负一屏显示各盘容量占用与读写速度（每屏 6 块，上下滑动翻页）</span></div>
         </div>
       </div>
     </template>

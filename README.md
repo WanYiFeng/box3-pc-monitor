@@ -18,13 +18,13 @@
 - **非官方声明**：本项目是个人开源项目，与 WorkBuddy 官方无关；涉及 WorkBuddy 的积分 / 签到 / 语音注入均通过本机已登录的桌面客户端完成，所用接口并非官方公开 API，客户端升级后可能失效或需要自行调整 `pc/wb_oracle/main.js`。相关名称与商标归其权利人所有。
 - **第三方**：内置离线语音模型、ESP-IDF、Vue/Electron、sherpa-onnx、esptool 等各自遵守原许可证，见文末「第三方组件与致谢」。
 
-设备端（全中文 UI，当前固件版本 **v1.5.18**）：
+设备端（全中文 UI，当前固件版本 **v1.5.19**）：
 
 0. **硬盘（负一屏）**：位于电脑监控**左侧**，在电脑监控页**向右滑**（或点顶栏最左的粉色小条）即可进入。**每屏显示 5 块硬盘**。每行卡片高 39 px：左侧两行是**大号字**的「卷名 + 使用率」（17 px，≥75% 琥珀、≥90% 红色）和已用/总容量（13 px）；右侧在卡片高度方向居中显示实时**读取 / 写入速度**（`读` 绿、`写` 粉，速度数值 17 px 大号数字 + 紧凑单位）。卡片底色随占用比例向右填充。硬盘超过 5 块时**上下滑动翻页**（标题显示 `硬盘 1/2`，右侧滚动条指示位置）。
-1. **电脑监控**：顶部显示下载 / 上传网速，下方四张卡片显示处理器、显卡、内存、显存占用；右上角以三个图标显示 WiFi / 串口 / 服务状态。
+1. **电脑监控**：顶部显示下载 / 上传网速，下方四张卡片显示处理器、显卡、内存、显存占用；**处理器、显卡、内存三张卡片右侧显示实时温度**（v1.5.19 新增，17 px 粗体 `NN°C`：正常绿 / 偏高琥珀 / 过高红，阈值 处理器 80/90°C · 显卡 75/85°C · 内存 55/65°C；无传感器时显示灰色 `--°C`）；右上角以三个图标显示 WiFi / 串口 / 服务状态。
 2. **语音助手**：任意页面按 K1 会自动切到语音助手并开始说话（在语音页也可点屏幕），再按一次结束；板载麦克风录音经 USB / WiFi 流回电脑，离线语音识别后**自动输入并发送到 WorkBuddy 当前会话**（不会新开对话），屏幕实时显示状态、音量柱与识别字幕。单次录音最长 **60 秒**自动结束；**录音过程中切到其他页面会直接作废本次录音**（不会识别、不会发送）。
 3. **签腾讯**（第 4 个页签，原「积分签到」）：进入该页或点“同步”查询 WorkBuddy 积分，并**自动完成每日签到**（幂等），剩余积分、连续签到、今日奖励直接上屏。
-4. **豆包签到**（第 5 个页签，v1.5.18 新增）：显示豆包工作（DoubaoWork）客户端的**累计获得额度**与**每日签到**（+200 额度，每周一翻倍）状态；连上电脑、定时（默认 5 分钟）或进入该页/点“同步”时**全静默自动检查并签到**（直接复用本机已登录的豆包工作客户端登录态，不弹窗口、不抢焦点、不改动客户端）。详见下文[豆包签到](#豆包签到豆包工作)。
+4. **豆包签到**（第 5 个页签，v1.5.18 新增，v1.5.19 起显示**可用总额度**）：顶部大卡显示豆包工作（DoubaoWork）账户的**可用总额度**（套餐 + 赠送，副行 `套餐 N · 赠送 N · 累计 N`）与**每日签到**（+200 额度，每周一翻倍）状态；连上电脑、定时（默认 5 分钟）或进入该页/点“同步”时**全静默自动检查并签到**（直接复用本机已登录的豆包工作客户端登录态，不弹窗口、不抢焦点、不改动客户端）。详见下文[豆包签到](#豆包签到豆包工作)。
 5. **无线网络**（第 6 个页签）：扫描周边 2.4G WiFi、屏幕键盘输入密码、连接进度与失败原因、忘记已保存网络；首次未配网开机会自动进入此页。
 
 支持**左右滑动屏幕切换页面**（环形顺序：电脑监控 → 语音助手 → 签腾讯 → 豆包签到 → 无线网络 → 硬盘 → 电脑监控，即电脑监控向右滑 = 负一屏「硬盘」），也可以点击顶栏**六色小条**（硬盘粉 / 监控青 / 语音紫 / 签腾讯绿 / 豆包蓝 / 网络琥珀）或按 K2（上一页）/ K0（下一页）翻页；K1 为语音录音键。
@@ -50,7 +50,11 @@
 | --- | --- | --- |
 | ![语音](screenshots/03_voice.png) | ![签腾讯](screenshots/06_workbuddy.png) | ![等待](screenshots/01_wait.png) |
 
-> 新增的「豆包签到」页（`UI_PAGE_DB = 5`，顶栏第 5 段蓝色小条）为 320×240 自绘：顶部大卡「累计获得额度 N 点」+ 右上「每日签到 +200 额度（每周一翻倍）」，下方「今日签到」卡（刚刚签到 / 已签到 · 明日可再签 / 待签到 · 将自动签到）+ 右侧 `+200`，底部状态行 + 上次同步时间 + 蓝色「同步」按钮；未查询时显示转圈与「正在查询豆包额度」，无客户端时提示「暂无豆包数据」。其截图待真机烧录 v1.5.18 后补拍（控制台侧「豆包签到」页见下文截图说明）。
+> 「豆包签到」页（`UI_PAGE_DB = 5`，顶栏第 5 段蓝色小条，320×240 自绘）：顶部大卡「可用总额度 N 点」（副行「套餐 N · 赠送 N · 累计 N」；旧版电脑端没有总额度字段时回退为「累计获得额度」）+ 右上「每日签到 +200 额度（每周一翻倍）」，下方「今日签到」卡（刚刚签到 / 已签到 · 明日可再签 / 待签到 · 将自动签到）+ 右侧 `+200`，底部状态行 + 上次同步时间 + 蓝色「同步」按钮；未查询时显示转圈与「正在查询豆包额度」，无客户端时提示「暂无豆包数据」。
+>
+> | 豆包签到（真机 v1.5.19） |
+> | --- |
+> | ![豆包签到](screenshots/41_device_db.png) |
 
 **负一屏「硬盘」**（电脑监控左侧，每屏 5 块；超过 5 块上下滑动翻页）：
 
@@ -82,10 +86,10 @@
 
 - **设备概览**：实时镜像设备屏幕（可关闭自动刷新 / 立即截图 / 保存 PNG）、一键切换六页（**硬盘** / 电脑监控 / 语音助手 / 签腾讯 / 豆包签到 / 无线网络）、远程模拟 K2 / K1 / K0 按键、连接方式选择、固件版本 / 编译时间 / ESP-IDF、硬件自检（屏幕 / 内存分配 / 麦克风 / 音频编解码 / 堆 / PSRAM）、按键与触摸说明、**桌面与开机自启**卡片（开机自启开关、托盘状态、启动命令；v1.5.2 起登录自启完全静默不弹窗）。
 - **无线网络**（v1.1.0 新增）：设备 WiFi 状态卡（SSID / IP / 信号 / 传输链路 / 热点数 / 已保存凭据 / 蓝牙广播名 / 设备屏幕提示）、连接方式切换（**自动 / 仅 WiFi / 仅 USB 串口**）、让设备重新扫描、忘记已保存网络、设备端配网 4 步图解、**蓝牙配网**向导（扫描 BLE 设备 → 读取设备周边 WiFi → 填写 SSID/密码 → 五阶段进度与结果）、**局域网设备发现**（UDP 广播发现 + 一键经 WiFi 连接）、BLE 配网协议 UUID 速查。
-- **电脑监控**：开关监控推送、调整采样间隔（0.2–5 s），实时显示 CPU / GPU / 内存 / 显存 / 下载 / 上传六张指标卡，下方新增**硬盘卡片**（每块卷的占用率、已用/总容量、读取/写入速度，与设备负一屏同源）与数据来源。
+- **电脑监控**：开关监控推送、调整采样间隔（0.2–5 s），实时显示 CPU / GPU / 内存 / 显存 / 下载 / 上传六张指标卡；**处理器、显卡、内存三张指标卡右侧显示实时温度**（v1.5.6 新增：24 px 粗体温度 + 「温度」小标，正常绿 / 偏高琥珀 / 过高红，与设备端同源同阈值；无传感器显示灰色 `--°C` 并悬停提示原因）；下方为**硬盘卡片**（每块卷的占用率、已用/总容量、读取/写入速度，与设备负一屏同源）与数据来源（含「温度」行：三项温度、数据来源与阈值说明）。
 - **语音助手**：语音状态机（待机 / 正在聆听 / 正在识别 / 正在发送 / 已发送 / 处理失败）、最近识别文字、离线模型状态、最近录音在线播放、打开录音目录，以及“文字测试 / 直接发送到 WorkBuddy”。
 - **签腾讯**（原「积分签到」，v1.5.5 改名）：剩余积分 / 总额进度、连续签到 / 累计签到 / 本期已得 / 每日奖励、今日签到状态、刷新并签到 / 仅刷新、自动签到与定时刷新开关、**登录信息**卡片（当前账号、登录有效期与剩余天数、登录信息更新时间、更新登录信息按钮、自动更新登录信息开关）、登录态说明。WorkBuddy 链路本身未改动。
-- **豆包签到**（v1.5.5 新增）：**豆包工作（DoubaoWork）** 的累计获得额度 / 每日奖励 / 今日签到状态（刚刚签到 / 已签到 / 待签到）/ 最近同步时间；「刷新额度并签到」「仅刷新状态」按钮；自动化设置（`auto_db_checkin` 自动签到、`auto_db` 定时检查、`db_refresh` 刷新间隔 30–3600 秒，默认 300 秒）；运行环境卡片（客户端是否安装/运行、无头浏览器路径、客户端数据目录）。**自动**：设备连上电脑（USB/WiFi 连接建立）、后台定时到期、设备端进入豆包页或点「同步」/ 按 K0 翻到该页、控制台点刷新时都会静默检查，今日未签即自动签到（不弹窗、不抢焦点、不关闭或改动用户正在用的豆包工作客户端）。
+- **豆包签到**（v1.5.5 新增，v1.5.6 起大卡改为**可用总额度**）：**豆包工作（DoubaoWork）** 的可用总额度（套餐 + 赠送，大卡标题旁标注「套餐 N + 赠送 N」，下方注明累计获得额度）/ 每日奖励 / 今日签到状态（刚刚签到 / 已签到 / 待签到）/ 最近同步时间；「刷新额度并签到」「仅刷新状态」按钮；自动化设置（`auto_db_checkin` 自动签到、`auto_db` 定时检查、`db_refresh` 刷新间隔 30–3600 秒，默认 300 秒）；运行环境卡片（客户端是否安装/运行、无头浏览器路径、客户端数据目录）。**自动**：设备连上电脑（USB/WiFi 连接建立）、后台定时到期、设备端进入豆包页或点「同步」/ 按 K0 翻到该页、控制台点刷新时都会静默检查，今日未签即自动签到（不弹窗、不抢焦点、不关闭或改动用户正在用的豆包工作客户端）。
 - **页签编排**（v1.5.5 新增）：侧边栏「页签」旁新增 **「编排」** 按钮，打开弹窗后可对控制台 9 个页签（设备概览 / 无线网络 / 电脑监控 / 语音助手 / 签腾讯 / 豆包签到 / 息屏设置 / 版本更新 / 固件与烧录）**逐个设置显示或隐藏、上移 / 下移调整顺序**，支持「恢复默认」「保存编排」；至少保留一个可见页签，隐藏当前所在页签时自动跳到首个可见页签。编排结果通过 `POST /api/settings {tab_order, tab_hidden}` 保存到 `%LOCALAPPDATA%\BOX3Console\tab_layout.json`（源码模式 `pc/tab_layout.json`），重启后保持。
 - **固件与烧录**：本地源码版本 vs 设备当前版本比对、构建产物信息、ESP-IDF 环境检测；支持 **编译并烧录**、**仅烧录现有构建**、**仅编译**，也支持上传自定义 `.bin`（0x0 合并固件或 0x10000 仅应用固件）烧录；烧录日志实时滚动，完成后自动重连设备并刷新版本。**烧录始终走 USB 串口**，即使当前监控链路是 WiFi。
 - **息屏设置**（v1.4.0 新增）：时间段 / 星期周期 / 中国法定节假日调度，见下文[息屏设置](#息屏设置时间段--星期周期--中国节假日)。
@@ -357,12 +361,12 @@ https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-p
 `pc/doubao_checkin.py` + `pcmon.py` 的 `DbWorker` + 控制台「豆包签到」页 + 固件 `UI_PAGE_DB`，用于每天自动领取**豆包工作（DoubaoWork）**的签到额度（每日 +200，每周一翻倍）。
 
 - **数据来源（无需登录、不改客户端）**：直接读取本机豆包工作客户端（默认 `%LOCALAPPDATA%\DoubaoWork\User Data`）的登录 Cookie；客户端运行时 `Cookies` 文件被独占锁定，因此用 `NtQuerySystemInformation(SystemExtendedHandleInformation)` 枚举 `DoubaoWork.exe` 的句柄，经 `DuplicateHandle` 复制出 `Network\Cookies` 文件句柄读入内存（不关闭、不影响正在运行的客户端）。Cookie 用 `Local State` 里的 `os_crypt.encrypted_key`（DPAPI 解出 32 字节 AES 密钥）做 AES-256-GCM 解密，并剥掉明文前 32 字节的 `SHA256(host)` 前缀；仅保留值全为可打印 ASCII 的 `.doubao.com` 等条目，至少包含 `sessionid/sessionid_ss/sid_tt` 之一，否则报「豆包登录已失效」。
-- **检查 / 签到页面**：用本机 Chrome 或 Edge 起一个**无头**临时实例（独立临时 profile，`--headless=new`，约 480×800），通过 CDP `Network.setCookie` 注入解密后的 Cookie、把 UA 覆盖为 `…Chrome/<ver>… SamanthaDoubao/<版本>`，打开 `https://www.doubao.com/pc/agent-explore`（免费用豆包工作页），读取 `[data-reward-code="daily_signin"]` 卡片：出现 `rewarded`/对勾图标且无按钮 = 今日已签；出现 `button.action-*`（「立即签到」）= 今日未签。未签且允许自动签到时，在页面内 `el.click()` 触发官方签到请求（需要页面 SDK 生成的 `a_bogus` 签名，不能自行伪造）；随后回读卡片确认已签并提取「累计获得额度」「每日 +N 额度」。读完即关闭无头浏览器并删除临时目录。全程不弹出可见窗口、不抢焦点。
+- **检查 / 签到页面**：用本机 Chrome 或 Edge 起一个**无头**临时实例（独立临时 profile，`--headless=new`，约 480×800），通过 CDP `Network.setCookie` 注入解密后的 Cookie、把 UA 覆盖为 `…Chrome/<ver>… SamanthaDoubao/<版本>`，打开 `https://www.doubao.com/pc/agent-explore`（免费用豆包工作页），读取 `[data-reward-code="daily_signin"]` 卡片：出现 `rewarded`/对勾图标且无按钮 = 今日已签；出现 `button.action-*`（「立即签到」）= 今日未签。未签且允许自动签到时，在页面内 `el.click()` 触发官方签到请求（需要页面 SDK 生成的 `a_bogus` 签名，不能自行伪造）；随后回读卡片确认已签并提取「累计获得额度」「每日 +N 额度」。读完即关闭无头浏览器并删除临时目录。全程不弹出可见窗口、不抢焦点。**额度管理页（v1.5.19 起）**：同一无头实例并行打开第二个标签页 `https://www.doubao.com/member/quota-management`，从 `POST /alice/commerce/sale/subscription/overview/` 的响应体 `data.quota_balance_overview` 解析 `total_remaining_amount`（可用总额度 → `total`）与 `summaries[]`（`title` 为「套餐」「赠送」→ `plan`/`gift`），DOM 文本 `可用额度 / 套餐 / 赠送` 兜底；若本次刚签到成功则刷新额度页重新读取。
 - **触发时机（自动）**：控制台启动/设备连接建立（USB 或 WiFi）、后台每 `db_refresh` 秒（默认 300，可在设置中 30–3600 调整或关闭 `auto_db`）、设备端进入豆包签到页或点「同步」/ 在豆包页按 K0、控制台「刷新额度并签到」/「仅刷新状态」。今日未签就自动签，已签则只刷新额度；`auto_db_checkin` 控制是否自动签，`--no-checkin` 对签腾讯与豆包签到同时生效。
-- **协议**：设备 → 电脑 `DB_REQ`（请求刷新，进入页面/点同步/连接建立时发出）；电脑 → 设备 `DB_BUSY`（正在查询，UI 转圈）与 `DB {json}`（`ok,valid,today,checked,daily,earned,status,upd`，`status` 为中文短句如「今日已签到」「签到成功 +200」「未找到签到按钮」「豆包登录已过期」「未进入签到页」）。
+- **协议**：设备 → 电脑 `DB_REQ`（请求刷新，进入页面/点同步/连接建立时发出）；电脑 → 设备 `DB_BUSY`（正在查询，UI 转圈）与 `DB {json}`（`ok,valid,today,checked,daily,earned,total,plan,gift,status,upd`：`total` 可用总额度、`plan` 套餐剩余、`gift` 赠送剩余、`earned` 累计获得额度，`status` 为中文短句如「今日已签到」「签到成功 +200」「未找到签到按钮」「豆包登录已过期」「未进入签到页」）。
 - **接口**：`POST /api/db/refresh {"checkin": true|false}`（强制刷新；`checkin=true` 未签则签）；`GET /api/db-info` 不单独提供，环境信息随 `/api/state` 的 `db_info` 返回（`installed/running/exe/data_dir/browser/browser_path`）；`/api/settings` 新增 `auto_db`、`auto_db_checkin`、`db_refresh`。
 - **依赖**：Python 包 `cryptography`（AES-GCM 解密 Cookie，已加入 `pc/requirements.txt` 与打包 spec）；无头浏览器使用本机已安装的 Chrome 或 Edge（或 `BOX3_DB_BROWSER` 指定路径）。找不到浏览器、未安装豆包工作、登录过期时仅在状态行/控制台显示中文提示，不影响其余功能。
-- 实测（2026-12-27）：解密出 34 条可注入 Cookie，无头页面正常加载并识别为「今日已签到」（累计 400 额度、每日 +200）；`python pcmon.py --db-test`、控制台 `POST /api/db/refresh` 均约 5 s 返回 `{ok:1,valid:1,today:1,checked:0,daily:200,earned:400,status:"今日已签到"}`。**未签→点击签到**路径已按页面按钮通用匹配实现，但测试当日账号已签，尚未在真实未签状态下端到端验证。
+- 实测（2026-12-27）：解密出 34 条可注入 Cookie，无头页面正常加载并识别为「今日已签到」（累计 400 额度、每日 +200）；额度管理页返回可用总额度 2542（套餐 2142 + 赠送 400）；`python pcmon.py --db-test --no-checkin`、控制台 `POST /api/db/refresh` 约 6–7 s 返回 `{ok:1,valid:1,today:1,checked:0,daily:200,earned:400,total:2542,plan:2142,gift:400,status:"今日已签到"}`；真机 v1.5.19 豆包页显示「可用总额度 2542 · 套餐 2142 · 赠送 400 · 累计 400」（`screenshots/41_device_db.png`）。**未签→点击签到**路径已按页面按钮通用匹配实现，但测试当日账号已签，尚未在真实未签状态下端到端验证。
 
 ## 语音链路（K1 / 触摸 / 控制台文字测试）
 
@@ -498,7 +502,7 @@ box3-pc-monitor/
 ├─ .gitignore / .gitattributes     忽略规则 / LFS 与大文件声明
 ├─ .github/                       Issue 模板 + Actions 发布流水线（workflows/release.yml，打 tag 自动出 Release）
 ├─ README.md                      本文档
-├─ firmware/                      ESP-IDF 工程 (v6.1, esp32s3, 固件版本 1.5.18)
+├─ firmware/                      ESP-IDF 工程 (v6.1, esp32s3, 固件版本 1.5.19)
 │  ├─ main/
 │  │  ├─ main.c                   统一行协议(USB CDC + TCP)、PING/VER/WIFI/SHOT/PAGE/KEY/TAP/DB_REQ…；RX/UI/AUDIO/INPUT/SHOT 任务 + 事件队列
 │  │  ├─ net.c / net.h            WiFi STA（NVS 凭据、自动重连、扫描）+ TCP 8266 服务端 + UDP 8267 发现
@@ -510,7 +514,7 @@ box3-pc-monitor/
 │  │  └─ CMakeLists.txt
 │  ├─ tools/gen_fonts*.py         字库生成脚本
 │  ├─ partitions.csv / sdkconfig.defaults
-│  └─ CMakeLists.txt              project(box3_pc_monitor VERSION 1.5.18)
+│  └─ CMakeLists.txt              project(box3_pc_monitor VERSION 1.5.19)
 ├─ pc/
 │  ├─ box3_hub_gui.py             控制台后端：USB/WiFi 链路 + 监控/语音/积分/探索/蓝牙配网/烧录 + 静态站点 + 托盘/自启 API
 │  ├─ desktop.py                  系统托盘图标、HKCU 开机自启、应用窗口隐藏/恢复、关闭到托盘监视、显示器电源控制
@@ -579,15 +583,15 @@ box3-pc-monitor/
 
 | 消息 | 说明 |
 | --- | --- |
-| `PING\n` | 板子回 `PONG fw=1.5.18 board=1 alloc=1 mic=1 codec=0x40 page=0 heap=… psram=… wifi=connected ip=192.168.100.118 rssi=-51 ble=BOX3-BDFC bleerr=0 tr=usb\|tcp sleep=0\|1`；`page` 为当前页 0 监控 / 1 语音 / 2 签腾讯 / 3 无线网络 / 4 硬盘 / 5 豆包签到；`tr` 为本次回复走的链路；`sleep` 为背光是否已关闭（v1.5.16+） |
+| `PING\n` | 板子回 `PONG fw=1.5.19 board=1 alloc=1 mic=1 codec=0x40 page=0 heap=… psram=… wifi=connected ip=192.168.100.118 rssi=-51 ble=BOX3-BDFC bleerr=0 tr=usb\|tcp sleep=0\|1`；`page` 为当前页 0 监控 / 1 语音 / 2 签腾讯 / 3 无线网络 / 4 硬盘 / 5 豆包签到；`tr` 为本次回复走的链路；`sleep` 为背光是否已关闭（v1.5.16+） |
 | `VER\n` | 板子回 `VER fw=1.5.12 project=box3_pc_monitor date=Dec_22_2026 time=18_xx_xx idf=v6.1 keys=K0:NEXT,K1:VOICE,K2:PREV net=wifi+ble` |
 | `SHOT\n` | 板子回 `SHOT 320 240 153600\n` + 153600 字节 RGB565 小端帧缓冲（行优先） |
 | `WIFI\n` | 板子回 `WIFI state=noconf\|connecting\|connected\|failed ip=0.0.0.0 rssi=0 scan=0\|1 ble=BOX3-BDFC has=0\|1 ap=12 rsn=0 ssid=<剩余整行>`（**`ssid` 必须是最后一个字段**，可含空格与 UTF-8） |
 | `WIFI_SCAN\n` | 触发一次 WiFi 扫描（结果通过 `WIFI` 行的 `scan`/`ap` 体现） |
-| `{json}\n` | 一帧资源数据（`cpu/cores/freq/ctemp/ram/ram_u/ram_t/gpu/gtemp/gpu_name/vram_u/vram_t/disk/disk_u/disk_t/net_rx/net_tx/up/host/disks`）；`disks` 为硬盘数组（见下），行缓冲 `RX_LINE_MAX=2048` 字节 |
+| `{json}\n` | 一帧资源数据（`cpu/cores/freq/ctemp/ram/ram_u/ram_t/rtemp/gpu/gtemp/gpu_name/vram_u/vram_t/disk/disk_u/disk_t/net_rx/net_tx/up/host/disks`）；`ctemp` 处理器封装温度、`gtemp` 显卡温度、`rtemp` 内存（DIMM）温度（°C，取各内存条最高值）；`disks` 为硬盘数组（见下），行缓冲 `RX_LINE_MAX=2048` 字节 |
 | `WB {json}\n` | 积分快照：`ok,valid,bal,tot,streak,daily,earned,days,today,checked,status,upd`；`status` 为 UTF-8 中文，最长 16 个字 |
 | `WB_BUSY\n` | 正在查询积分（UI 进入加载态） |
-| `DB {json}\n` | **v1.5.18+** 豆包签到快照：`ok,valid,today,checked,daily,earned,status,upd`（`today` 今日已签、`checked` 本次刚签到、`daily` 每日奖励额度、`earned` 累计获得额度）；`status` 为 UTF-8 中文短句，最长 63 字节 |
+| `DB {json}\n` | **v1.5.18+** 豆包签到快照：`ok,valid,today,checked,daily,earned,total,plan,gift,status,upd`（`today` 今日已签、`checked` 本次刚签到、`daily` 每日奖励额度、`earned` 累计获得额度、`total` 可用总额度、`plan` 套餐剩余、`gift` 赠送剩余；v1.5.19 起含 `total/plan/gift`）；`status` 为 UTF-8 中文短句，最长 63 字节 |
 | `DB_BUSY\n` | **v1.5.18+** 正在查询豆包额度（豆包签到页进入加载态） |
 | `VOICE_TEXT <utf8>\n` | 识别出的文字（THINKING 状态显示） |
 | `VOICE_SENT\n` / `VOICE_ERR <msg>\n` | 注入成功 / 中文失败原因 |
@@ -640,6 +644,7 @@ box3-pc-monitor/
 - **语音注入**会短暂抢占前台焦点并操作 WorkBuddy 窗口（粘贴到当前会话输入框 → 回车）；如 WorkBuddy 窗口最小化会先恢复。没有 WorkBuddy 窗口时会提示“未找到对话窗口”。该注入依赖 pywin32，目前仅 Windows 可用。
 - **识别质量**：Paraformer zh-small 适合安静环境近距离说话；环境噪声大时可能识别成语气词，可换更大的 SenseVoice 模型（放到 `pc\models\` 自动识别）。
 - **GPU**：仅 NVML 支持 NVIDIA；AMD/Intel 或未装 NVIDIA 卡时显卡卡片显示“未检测到显卡”，显存卡片显示“未检测到显存”。
+- **温度**：显卡温度来自 NVIDIA NVML（`gtemp`）。**处理器温度与内存（DIMM）温度**在 Windows 下没有免驱动的公开接口，`pcmon.py` 的 `TempReader` 读取 **AIDA64 共享内存**（映射 `AIDA64_SensorValues`：`TCPUPKG` → 处理器封装温度，`TDIMMTS*` / `TDIMM*` 各内存条 SPD 温度取最高值 → 内存温度）。启用方法：安装 AIDA64 并勾选「文件 → 设置 → 硬件监视 → 外部应用程序 → 启用共享内存」（本机已写入 `aida64.ini`：`HWMonEnableSharedMem=1`、`LowLevelDIMMTS=1`），并让 AIDA64 保持运行；`pcmon.py` 检测不到共享内存时会尝试启动本机的 AIDA64（10 分钟冷却一次，环境变量 `BOX3_NO_AIDA=1` 可关闭；EXE/serve 端已为当前用户添加 `HKCU\…\Run` 自启项 `AIDA64 Sensor`）。AIDA64 未运行或未开启共享内存时，处理器与内存温度在控制台和固件上显示灰色 `--°C`，不影响其它数据。颜色阈值（三处保持一致：`pc/pcmon.py` 的 `TEMP_WARN/TEMP_HOT`、`MonitorTab.vue` 的 `TEMP_RULES`、固件 `ui.c` 的 `TEMP_*_WARN/HOT`）：处理器 <80 绿 / 80–89 琥珀 / ≥90 红，显卡 <75 / 75–84 / ≥85，内存 <55 / 55–64 / ≥65。
 - **网络速率**：所有 up 且非 loopback 网卡总和，虚拟网卡/VPN 可能重复计入。
 - **积分接口**：非官方公开 API，客户端升级后路径或登录态格式可能变化；失效时屏幕状态行会显示“登录已过期”“状态查询失败”等中文提示，需要更新 `pc\wb_oracle\main.js` 或重新登录。
 - **豆包签到**：同样是非官方接口/页面（`doubao.com/pc/agent-explore` 的每日签到卡片），页面改版（DOM 类名、`data-reward-code`、按钮文案）或豆包工作升级 Cookie 加密版本（如出现 `v20` App-Bound 加密）后可能失效，届时状态行会显示「未找到签到按钮」「豆包登录已过期」「未进入签到页」等中文提示，需调整 `doubao_checkin.py` 的选择器或解密逻辑。需要本机装有 Chrome 或 Edge 作为无头浏览器；仅支持 Windows（依赖 Win32 句柄枚举/DPAPI 与豆包工作 Windows 客户端）。
@@ -650,6 +655,7 @@ box3-pc-monitor/
 
 ## 版本记录
 
+- **v1.5.6**（控制台）+ **v1.5.19**（固件，**2026-12-27**）：**电脑监控页加入处理器 / 显卡 / 内存温度（按合理温度着色）+ 豆包签到显示可用总额度**。① 温度：`pcmon.py` 新增 `TempReader`（解析 AIDA64 共享内存 `AIDA64_SensorValues`：`TCPUPKG`→`ctemp`、`TDIMMTS*` 取最高→`rtemp`；读不到时按 10 分钟冷却尝试启动本机 AIDA64，`BOX3_NO_AIDA=1` 可关闭），遥测 JSON 新增 `ctemp`、`rtemp`（缺失则不带该键），GPU 温度沿用 NVML `gtemp`；`status_line` 增加 CPU/RAM 温度。前端 `MonitorTab.vue`：处理器 / 显卡 / 内存三张指标卡右侧新增温度块（「温度」小标 + 24 px 粗体数字，正常绿 / 偏高琥珀 / 过高红，阈值 处理器 80/90、显卡 75/85、内存 55/65°C；无传感器显示灰色 `--°C` 并悬停提示），显卡卡副标题不再拼 `gtemp`，数据来源卡新增「温度」行（温度值 + 数据来源 + 阈值）。固件 `ui_stats_t` 新增 `ram_temp`（`parse_stats` 解析 `rtemp`），`draw_metric_card` 新增 `show_temp/temp/warn/hot`，在处理器 / 显卡 / 内存卡大百分比右侧以 17 px `font_lg` 按阈值着色绘制 `NN°C`（缺失画 `--°C`），显存卡不变。真机实测（`PONG fw=1.5.19`）：处理器 43°C、显卡 49°C、内存 39°C 均绿色显示；控制台 `/api/state` 遥测 `ctemp:45, gtemp:49, rtemp:38`；截图 `02_monitor.png`、`20_wifi_monitor.png`、`08_pc_monitor.png` 已更新。② 豆包总额度：`doubao_checkin.py` 在同一无头浏览器并行打开额度管理页 `www.doubao.com/member/quota-management`，解析 `POST /alice/commerce/sale/subscription/overview/` 响应 `data.quota_balance_overview`（`total_remaining_amount`、`summaries` 套餐 / 赠送）并保留 DOM 兜底，刚签到成功时刷新额度页重取；快照新增 `total/plan/gift`（`earned` 仍为累计获得）。`DbTab.vue` 大卡改为「可用总额度」（旁注「套餐 N + 赠送 N」、下方「累计获得额度 N 点」）；固件 `ui_db_t`/`handle_db`/`render_db` 大卡改为「可用总额度」+ 副行「套餐 N · 赠送 N · 累计 N」，旧电脑端缺这三个字段时回退「累计获得额度」；`pcmon.py`/`box3_hub_gui.py` 日志改为「可用 N 点（套餐 N + 赠送 N）| 累计 N 点」。实测 `POST /api/db/refresh` 返回 `{ok:1,valid:1,today:1,checked:0,daily:200,earned:400,total:2542,plan:2142,gift:400,status:"今日已签到"}`（约 7 s）；真机豆包页 `screenshots/41_device_db.png`、控制台 `screenshots/39_pc_db.png` 已更新。③ 本机环境：AIDA64 便携版（`C://Program Files (x86)\AIDA64 Extreme完整版`）已开启共享内存并运行，新增开机自启项 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\AIDA64 Sensor`；桌面 `BOX3Console.exe` 已更新到 v1.5.6，设备已烧录 v1.5.19。
 - **v1.5.5**（控制台）+ **v1.5.18**（固件，**2026-12-27**）：**新增「豆包签到」页 + 两个签到全自动 + 控制台页签编排**。① 固件新增第 6 页「豆包签到」（`UI_PAGE_DB = 5`、`ui_db_t`、`render_db`、`ui_set_db/ui_set_db_loading`、`UI_ACT_DB_REFRESH`）：累计获得额度大卡、每日签到 +N 额度（每周一翻倍）、今日签到状态、上次同步时间与蓝色「同步」按钮；顶栏扩为 6 段（53 px，新增蓝色豆包页签），新增 `k_page_ring` 环形翻页表（监控→语音→签腾讯→豆包→无线→硬盘→监控）供 K0/K2/滑动统一使用；协议新增 `DB_REQ`（设备→PC）、`DB {json}`、`DB_BUSY`（PC→设备），连接建立/进入豆包页/点同步/按 K0 翻到该页即发 `DB_REQ`；原「积分签到」页改名「签腾讯」（`PAGE 2` 语义不变）。② 新增 `pc/doubao_checkin.py`：通过 `NtQuerySystemInformation` 枚举 `DoubaoWork.exe` 句柄并 `DuplicateHandle` 读取被独占锁定的 `Cookies`（不关闭/不改动客户端）→ `Local State` 的 `os_crypt` 密钥经 DPAPI 解出 → AES-256-GCM 解密并剥离 `SHA256(host)` 前缀 → 过滤出合法 Cookie → 启动本机 Chrome/Edge 无头实例（临时 profile）+ CDP 注入 Cookie 与 `SamanthaDoubao/<ver>` UA → 打开 `www.doubao.com/pc/agent-explore` 解析 `daily_signin` 卡片，已签显示额度，未签且允许自动签到时 `el.click()` 触发官方签到并回读确认；全程无窗口、静默。③ `pcmon.py` 新增 `DbWorker`（`DB_BUSY` → 查询 → `DB {json}`）、`--db-test`、`--no-db`、`--db-refresh`（默认 300 s）、`--no-checkin` 同时作用于豆包签到；控制台 `box3_hub_gui.py` 接入 `DbWorker`，连接建立/定时/`DB_REQ`/`POST /api/db/refresh {"checkin":bool}` 触发，设置新增 `auto_db`、`auto_db_checkin`、`db_refresh`（30–3600 s），`/api/state` 新增 `db`、`db_loading`、`db_info`。④ 控制台 `APP_VERSION = 1.5.5`：前端 `App.vue` 页签改为由 `settings.tab_order/tab_hidden` 驱动，新增「编排」弹窗（逐页签显示/隐藏、上移/下移、恢复默认、保存，至少保留一页），保存到数据目录 `tab_layout.json`（已加入 `.gitignore`）；新增「豆包签到」页 `DbTab.vue`（额度大卡、四张统计卡、刷新并签到 / 仅刷新状态、自动化设置、运行环境）与角标；`WbTab.vue` 改名为「签腾讯」；`store.js` 新增 `dbRefresh`；打包 spec 加 `doubao_checkin`/`cryptography`（requirements 加 `cryptography>=41`）。实测：账号当日已签状态下 `--db-test`、控制台刷新均约 5 s 返回 `{ok:1,valid:1,today:1,checked:0,daily:200,earned:400,status:"今日已签到"}`；控制台 8791 测试实例验证 `/api/state`、`/api/db/refresh`、编排保存/钳制/全隐藏保护并截屏确认界面（`screenshots/39_pc_db.png`、`40_pc_tabs.png`）；固件 `idf.py build` 成功（bin 0x14ce80）。未签→点击签到路径与真机烧录后的 6 页渲染/顶栏点击待上手验证。
 - **v1.5.4**（控制台）+ **v1.5.17**（固件，**2026-12-25**）：**修复偶发“断链”（设备回到「等待电脑连接」/ 控制台链路闪断）**。排查发现原实现把“链路存活”和“遥测帧到达”绑死，几处会把瞬时卡顿放大成断链：① 设备端只认遥测 JSON 才刷新在线时间且超时仅 3.5 s，而控制台 `PING` 每 2.5 s 一次、`WIFI` 每 2 s 一次——只要主循环被任何操作占住 >1 s，或用户暂停推送 / 把采样间隔调到 3.5 s 以上，设备立刻切等待页（还会打断录音、重发 `WB_REQ`）。固件改为 `handle_line()` 入口对**任意一行**协议数据刷新活跃时间，`LINK_TIMEOUT_US` 3500→6000 ms；`shot_task` 在录音期间不再等 1.5 s 后硬发（会与 `AUDIO` 帧交错污染语音流），改为直接丢弃本次截图请求。另外修复 WiFi TCP 的 `net_send()`：lwIP 发送缓冲满（`EAGAIN`）时原来只重试 6×10 ms（60 ms）就置 `s_tcp_dead` 关连接，WiFi 稍有抖动（如 150 KB 截图帧发送中）画面就被截断（实测出现过 `截图数据不完整: 149760/153600 字节` 并触发重连）；现改为按「连续 1.2 s 无进展」才判死，发送锁等待 300→1000 ms，15 次连续手动截图 + 32 秒高频自动截图零断链。② 控制台自动预览/手动截图原来在 Hub 主循环里同步执行 `take_screenshot()`（旧实现最长可阻塞 10 s，期间遥测断流 → 设备超时），且 `paused()` 存在竞态：暂停标志 `_paused` 可能残留上一次的 set 值，导致直读线程还没真正停稳就开始读串口，读线程与截图线程互抢字节、半帧像素又被当成行协议解析。现改为**截图放后台线程**（`request_shot` + `_shot_busy`），遥测推送不再被阻塞；`paused()` 先清 `_paused` 再置 `_pause_req`，1.5 s 未停稳直接报错；截图期间不再整段持有写锁，而是把带写锁的端口代理 `_PausedPort` 交给 `take_screenshot()`（每次写操作单独加锁）：**遥测 JSON 可继续每秒写入**（固件不回应遥测，不会污染 SHOT 帧），而 `Link.send()` 会把 `PING`/`WIFI`/翻页等会产生回包的命令挡到截图结束（`Hub.run` 在 `_shot_busy` 时也跳过 `WIFI`/`PING`/命令队列），避免回包插进二进制帧；40 秒实测遥测最大间隔从 2.31 s 降到 **0.62 s**（自动 + 手动每 2 秒一次截图）；`take_screenshot()` 改为有界等待（截图头 2.5 s、整帧 3 s、静默 1.5 s）并新增 `ScreenshotError.desync`：收到截图头后断流视为协议失步，置 `link.failed` 触发干净重连，只超时没帧则仅记日志。③ 新增链路看门狗：控制台每 2.5 s 发 `PING`，读线程记录 `last_rx_ts`（收到任意字节即刷新）与 `last_error`（读线程异常原因），**8 s 无任何字节**判定静默断开并重连，日志明确写「设备连接已断开（原因），正在重连… / 设备 N 秒无响应…」；`_mark_disc` 之前读线程挂掉不记日志的问题一并修复。④ 兼容旧固件：采样间隔设置 > 2 s 时控制台每 2 s 补发上一帧遥测保活（不重新采样）；写入失败日志改为通用的「链路写入失败」。⑤ 运行日志落盘 `%LOCALAPPDATA%\BOX3Console\console.log`（1 MB 轮转），便于回溯偶发问题。实测：控制台 v1.5.4 连接 COM11 稳定，遥测间隔最大 0.83 s，自动/手动截图后无断链闪烁；固件 v1.5.17 编译烧录后 `PONG/VER fw=1.5.17`，暂停推送只发 PING 设备也保持在线。
 - **v1.5.3**（控制台，**2026-12-24**）：**WorkBuddy 登录信息自动更新/自动同步 + 控制台窗口去重 + 失败原因细化**。① 修复「积分签到」页偶发停在“登录已过期/暂无积分数据”后无法自愈的问题：`pcmon.py` 新增 `wb_login_info()`（只读展示账号尾号、登录有效期、剩余天数、登录态文件更新时间，不接触 token）、`wb_login_probe()`（`wb_oracle` 的 `check` 模式，仅验证登录态能否解密，不发网络请求）、`wb_refresh_login()`（重新读取登录态；若失效/过期则唤起 WorkBuddy 客户端 `WorkBuddy.exe` 刷新令牌并等待登录态文件更新，最长 30 秒）。② `box3_hub_gui.py`：新增 `auto_login_update` 设置（默认开启）、后台登录态文件监听线程（3 秒轮询，文件变化即自动重新同步积分并推给设备）、积分失败且属登录问题时自动触发一次登录信息更新（冷却 180 秒）；新增 `GET /api/wb/login`、`POST /api/wb/login/refresh`；`/api/state` 增加 `wb_login`、`wb_login_updating`、`/api/wb/login` 返回客户端运行状态；`WbError` 带 `detail`，日志输出真实原因（如 oracle 退出码）；`wb_oracle` 非 0 退出码细分（3=登录态、4=网络、其它=运行时异常）并在 `_fail_nonzero` 中带上退出码与 stdout/stderr 摘要，环境类错误不再误报「登录已过期」。③ 前端 `WbTab.vue` 新增「登录信息」卡片（账号、登录有效期与剩余天数、登录信息更新时间、状态标签、「更新登录信息」按钮、更新中指示）与「自动更新登录信息」开关，红/橙提示条更新并附「更新登录信息」快捷按钮；`store.js` 新增 `wbLoginRefresh` / `wbLoginInfo`。④ 修复「打开一堆窗口」：`desktop.py` 新增 `focus_existing_console()`（找到已有控制台窗口则置前，残留的重复/黑屏窗口用 `WM_CLOSE` 关闭），`show_console()` 与 `open_app_window()` 统一改为**复用唯一窗口**，不再每次启动或唤回都新开浏览器窗口。⑤ 重新打包 `dist/BOX3Console.exe`（≈119.5 MB，LFS）。实测：登录信息卡片实时显示「个人账号 · …3eff09 / 有效期 2027-01-11（剩余 18 天）」；点击「更新登录信息」日志 `正在更新 WorkBuddy 登录信息… → 登录信息有效（剩余 18.0 天）→ 重新查询积分`；改写登录态文件（内容不变仅 mtime 变化）触发 `检测到 WorkBuddy 登录信息已更新，自动重新同步积分` 并成功刷新余额；模拟登录态缺失时提示 `未找到登录态文件，请打开 WorkBuddy 客户端登录`；窗口清理后仅保留 1 个控制台窗口。

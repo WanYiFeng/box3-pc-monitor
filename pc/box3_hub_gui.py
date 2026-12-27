@@ -94,7 +94,7 @@ GUI_DIR = os.path.join(HERE, "gui")
 DIST_DIR = os.path.join(GUI_DIR, "dist")
 UPLOAD_DIR = os.path.join(CACHE_DIR, "uploads")
 PREVIEW_PNG = os.path.join(CACHE_DIR, "preview.png")
-APP_VERSION = "1.5.5"
+APP_VERSION = "1.5.6"
 SCREEN_CONFIG = os.path.join(DATA_DIR, "screen_schedule.json")
 TAB_LAYOUT_FILE = os.path.join(DATA_DIR, "tab_layout.json")   # 侧边栏页签编排（顺序 / 显示）
 CONSOLE_LOG = os.path.join(DATA_DIR, "console.log")   # 运行日志落盘，便于回溯偶发断链
@@ -892,8 +892,9 @@ class Hub(threading.Thread):
             except Exception:
                 pass
         if snap.get("valid"):
-            ulog("豆包工作: %s | 累计 %d 点 | 每日 +%d" %
-                 (snap.get("status"), snap.get("earned", 0), snap.get("daily", 0)), "ok")
+            ulog("豆包工作: %s | 可用 %d 点（套餐 %d + 赠送 %d）| 累计 %d 点 | 每日 +%d" %
+                 (snap.get("status"), snap.get("total", 0), snap.get("plan", 0),
+                  snap.get("gift", 0), snap.get("earned", 0), snap.get("daily", 0)), "ok")
         elif snap.get("status"):
             ulog("豆包签到未成功: %s" % snap.get("status"), "warn")
 

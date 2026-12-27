@@ -826,8 +826,26 @@ static void render_wait(int64_t now_ms)
 /* ------------------------------------------------------------------ */
 /* page 0: PC monitor                                                  */
 /* ------------------------------------------------------------------ */
+/* Temperature colour thresholds (°C); keep in sync with pc/pcmon.py
+ * TEMP_WARN/TEMP_HOT and pc/gui/src/components/MonitorTab.vue TEMP_RULES.
+ * normal: temp < warn, warm: warn <= temp < hot, hot: temp >= hot */
+#define TEMP_CPU_WARN 80.0f
+#define TEMP_CPU_HOT  90.0f
+#define TEMP_GPU_WARN 75.0f
+#define TEMP_GPU_HOT  85.0f
+#define TEMP_RAM_WARN 55.0f
+#define TEMP_RAM_HOT  65.0f
+
+static uint16_t temp_color(float t, float warn, float hot)
+{
+    if (t >= hot) return C_RED;
+    if (t >= warn) return C_AMBER;
+    return C_GREEN;
+}
+
 static void draw_metric_card(int x, int y, int w, int h, const char *label, uint16_t accent,
-                             bool avail, float pct, const char *sub, const char *na_text)
+                             bool avail, float pct, const char *sub, const char *na_text,
+                             bool show_temp, float temp, float t_warn, float t_hot)
 {
     char buf[24];
     draw_card(x, y, w, h, 12);
@@ -847,6 +865,16 @@ static void draw_metric_card(int x, int y, int w, int h, const char *label, uint
     snprintf(buf, sizeof(buf), "%d", pi);
     int bw = draw_text(x + 8, y + 11, &font_big, C_TXT, 255, buf);
     draw_text(x + 8 + bw + 1, y + 35, &font_lg, C_DIM, 255, "%");
+
+    /* temperature on the right of the big percentage (CPU / GPU / RAM cards) */
+    if (show_temp) {
+        if (temp > -50.0f) {
+            snprintf(buf, sizeof(buf), "%d°C", (int)lroundf(temp));
+            draw_text_right(x + w - 10, y + 36, &font_lg, temp_color(temp, t_warn, t_hot), 255, buf);
+        } else {
+            draw_text_right(x + w - 10, y + 38, &font_sm, C_FAINT, 255, "--°C");
+        }
+    }
 
     uint16_t col = pi >= 90 ? C_RED : (pi >= 75 ? C_AMBER : accent);
     draw_bar(x + 10, y + 56, w - 20, 6, pct, col);
@@ -878,15 +906,18 @@ static void render_monitor(const ui_stats_t *st, int64_t now_ms)
     /* ---------------- 2x2 metric cards ---------------- */
     const int cw = 148, ch = 70, x1 = 8, x2 = 164, y1 = 88, y2 = 163;
 
-    draw_metric_card(x1, y1, cw, ch, "处理器", C_CYAN, true, U.cpu, NULL, NULL);
+    draw_metric_card(x1, y1, cw, ch, "处理器", C_CYAN, true, U.cpu, NULL, NULL,
+                     true, st->ctemp, TEMP_CPU_WARN, TEMP_CPU_HOT);
 
-    draw_metric_card(x2, y1, cw, ch, "显卡", C_VIOLET, st->has_gpu, U.gpu, NULL, "未检测到显卡");
+    draw_metric_card(x2, y1, cw, ch, "显卡", C_VIOLET, st->has_gpu, U.gpu, NULL, "未检测到显卡",
+                     true, st->gpu_temp, TEMP_GPU_WARN, TEMP_GPU_HOT);
 
     if (st->ram_total_gb >= 100.0f)
         snprintf(sub, sizeof(sub), "%.0f/%.0f GB", st->ram_used_gb, st->ram_total_gb);
     else
         snprintf(sub, sizeof(sub), "%.1f/%.1f GB", st->ram_used_gb, st->ram_total_gb);
-    draw_metric_card(x1, y2, cw, ch, "内存", C_AMBER, true, U.ram, sub, NULL);
+    draw_metric_card(x1, y2, cw, ch, "内存", C_AMBER, true, U.ram, sub, NULL,
+                     true, st->ram_temp, TEMP_RAM_WARN, TEMP_RAM_HOT);
 
     bool vram_ok = st->has_gpu && st->vram_total_gb > 0.01f;
     if (vram_ok) {
@@ -897,7 +928,8 @@ static void render_monitor(const ui_stats_t *st, int64_t now_ms)
     } else {
         sub[0] = 0;
     }
-    draw_metric_card(x2, y2, cw, ch, "显存", C_PINK, vram_ok, U.vram, sub, "未检测到显存");
+    draw_metric_card(x2, y2, cw, ch, "显存", C_PINK, vram_ok, U.vram, sub, "未检测到显存",
+                     false, 0.0f, 0.0f, 0.0f);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1295,24 +1327,39 @@ static void render_db(int64_t now_ms)
 
     uint16_t acc = w->ok ? C_BLUE : C_AMBER;
 
-    /* ---- cumulative credits hero card ---- */
+    /* ---- available credits hero card (total = plan + gift); old PC: fall back to earned ---- */
+    int have_total = (w->total > 0 || w->plan > 0 || w->gift > 0);
     draw_card(8, 34, 304, 94, 12);
-    draw_mixed(20, 42, &font_md, C_DIM, 255, "累计获得额度");
-    if (w->earned > 0) {
-        int ipart = w->earned;
-        if (ipart > 99999) ipart = 99999;
-        snprintf(num, sizeof(num), "%d", ipart);
+    if (have_total) {
+        int avail = w->total > 0 ? w->total : (w->plan + w->gift);
+        draw_mixed(20, 42, &font_md, C_DIM, 255, "可用总额度");
+        if (avail > 99999) avail = 99999;
+        snprintf(num, sizeof(num), "%d", avail);
         int bw = draw_text(18, 56, &font_big, C_TXT, 255, num);
         draw_mixed(18 + bw + 4, 80, &font_md, C_DIM, 255, "点");
     } else {
-        draw_mixed(18, 68, &font_md, C_FAINT, 255, "暂无累计数据");
+        draw_mixed(20, 42, &font_md, C_DIM, 255, "累计获得额度");
+        if (w->earned > 0) {
+            int ipart = w->earned;
+            if (ipart > 99999) ipart = 99999;
+            snprintf(num, sizeof(num), "%d", ipart);
+            int bw = draw_text(18, 56, &font_big, C_TXT, 255, num);
+            draw_mixed(18 + bw + 4, 80, &font_md, C_DIM, 255, "点");
+        } else {
+            draw_mixed(18, 68, &font_md, C_FAINT, 255, "暂无额度数据");
+        }
     }
     if (w->daily > 0) {
         draw_mixed_right(300, 42, &font_sm, C_DIM, 255, "每日签到");
         snprintf(buf, sizeof(buf), "+%d 额度", w->daily);
         draw_mixed_right(300, 64, &font_lg, w->today ? C_GREEN : C_AMBER, 255, buf);
     }
-    draw_mixed(20, 106, &font_sm, C_FAINT, 255, "每周一签到额度翻倍");
+    if (have_total) {
+        snprintf(buf, sizeof(buf), "套餐 %d · 赠送 %d · 累计 %d", w->plan, w->gift, w->earned);
+        draw_mixed(20, 106, &font_sm, C_FAINT, 255, buf);
+    } else {
+        draw_mixed(20, 106, &font_sm, C_FAINT, 255, "每周一签到额度翻倍");
+    }
 
     /* ---- today's check-in card: labels left, big reward right ---- */
     draw_card(8, 134, 304, 58, 10);

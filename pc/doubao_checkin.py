@@ -43,6 +43,7 @@ except ImportError:                                     # pragma: no cover
     psutil = None
 
 AGENT_URL = "https://www.doubao.com/pc/agent-explore"
+QUOTA_URL = "https://www.doubao.com/member/quota-management"   # 订阅与额度管理（可用额度 / 套餐 / 赠送）
 DB_EXE_NAME = "DoubaoWork.exe"
 _UA_TPL = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
            "(KHTML, like Gecko) Chrome/%s Safari/537.36 SamanthaDoubao/%s")
@@ -718,6 +719,91 @@ def _state(ws, session):
         return None
 
 
+# 额度管理页 DOM 兜底：页面顶部的「可用额度 / 套餐 / 赠送」
+_JS_QUOTA = r"""(() => {
+  const t = document.body ? (document.body.innerText || '') : '';
+  function num(re) {
+    const m = t.match(re);
+    return m ? parseInt(m[1].replace(/,/g, ''), 10) : 0;
+  }
+  const total = num(/可用额度\s*([\d,]+)/);
+  const plan = num(/套餐\s*([\d,]+)/);
+  const gift = num(/赠送\s*([\d,]+)/);
+  return JSON.stringify({total: total, plan: plan, gift: gift});
+})()"""
+
+
+def _amount(v):
+    """'2,542' / 2542 / 2542.0 -> 2542；无效返回 0"""
+    if isinstance(v, (int, float)):
+        return int(v)
+    try:
+        return int(float(str(v).replace(",", "").strip() or 0))
+    except Exception:
+        return 0
+
+
+def _quota_from_events(ws, sess, start=0):
+    """从额度管理页的 subscription/overview 响应里取可用额度；没有则返回 None。"""
+    import base64
+    for m in reversed(ws.events[start:]):
+        if m.get("method") != "Network.responseReceived" or m.get("sessionId") != sess:
+            continue
+        p = m.get("params") or {}
+        r = p.get("response") or {}
+        if "subscription/overview" not in (r.get("url") or "") or int(r.get("status") or 0) != 200:
+            continue
+        try:
+            rr = ws.call("Network.getResponseBody", {"requestId": p.get("requestId")}, sess, timeout=8.0)
+            body = rr.get("body") or ""
+            if rr.get("base64Encoded"):
+                body = base64.b64decode(body).decode("utf-8", "replace")
+            ov = ((json.loads(body).get("data") or {}).get("quota_balance_overview") or {})
+            total = _amount(ov.get("total_remaining_amount"))
+            plan = gift = 0
+            for s in (ov.get("summaries") or []):
+                t = str(s.get("title") or "")
+                v = _amount(s.get("remaining_amount"))
+                if "套餐" in t:
+                    plan += v
+                elif "赠" in t:
+                    gift += v
+            if total <= 0 and (plan or gift):
+                total = plan + gift
+            if total > 0 or plan > 0 or gift > 0:
+                return {"total": total, "plan": plan, "gift": gift}
+        except Exception:
+            pass
+    return None
+
+
+def _quota_from_dom(ws, sess):
+    try:
+        v = _eval(ws, sess, _JS_QUOTA)
+        if not v:
+            return None
+        j = json.loads(v)
+        if j.get("total", 0) > 0 or j.get("plan", 0) > 0 or j.get("gift", 0) > 0:
+            return {"total": int(j.get("total") or 0), "plan": int(j.get("plan") or 0),
+                    "gift": int(j.get("gift") or 0)}
+    except Exception:
+        pass
+    return None
+
+
+def _wait_quota(ws, sess, start=0, timeout=8.0):
+    """等待额度管理页返回数据：优先解析接口响应，失败则读 DOM。"""
+    end = time.time() + timeout
+    while True:
+        q = _quota_from_events(ws, sess, start,)
+        if q:
+            return q
+        if time.time() >= end:
+            break
+        time.sleep(0.6)
+    return _quota_from_dom(ws, sess)
+
+
 def _checkin_events(ws):
     """挑出与签到接口有关的网络事件：[(kind, status_or_error)]"""
     out = []
@@ -804,11 +890,27 @@ def _probe_checkin(cookies, do_checkin, log=None):
             except Exception:
                 continue
         ws.events.clear()
+        # 并行开第二个标签页：额度管理（可用总额度 / 套餐 / 赠送），与签到页同时加载
+        sess2 = None
+        try:
+            tid2 = ws.call("Target.createTarget", {"url": "about:blank"})["targetId"]
+            sess2 = ws.call("Target.attachToTarget", {"targetId": tid2, "flatten": True})["sessionId"]
+            ws.call("Network.enable", {}, sess2)
+            ws.call("Page.enable", {}, sess2)
+            try:
+                ws.call("Network.setUserAgentOverride",
+                        {"userAgent": ua, "acceptLanguage": "zh-CN,zh;q=0.9"}, sess2)
+            except Exception:
+                pass
+            ws.call("Page.navigate", {"url": QUOTA_URL}, sess2, timeout=20.0)
+        except Exception:
+            sess2 = None
         ws.call("Page.navigate", {"url": AGENT_URL}, sess, timeout=20.0)
 
         st = None
         clicked = False
         checkin_seen = False
+        quota = None
         deadline = time.time() + 26.0
         misses = 0
         while time.time() < deadline:
@@ -825,6 +927,8 @@ def _probe_checkin(cookies, do_checkin, log=None):
                         break
                 elif "/login" in url or "passport" in url:
                     break
+            if quota is None and sess2 is not None:
+                quota = _quota_from_events(ws, sess2)
             time.sleep(1.0)
         if st is None:
             raise DoubaoError("豆包活动页加载超时")
@@ -862,6 +966,23 @@ def _probe_checkin(cookies, do_checkin, log=None):
             st["checkin_req"] = checkin_seen
         else:
             st["checked"] = False
+        # 可用总额度：已签到直接用并行加载的结果；刚签到成功则刷新额度页（余额 +N 后要重新取）
+        if sess2 is not None:
+            if st.get("checked"):
+                try:
+                    mark = len(ws.events)
+                    ws.call("Page.reload", {"ignoreCache": False}, sess2, timeout=15.0)
+                    q2 = _wait_quota(ws, sess2, start=mark, timeout=10.0)
+                    if q2:
+                        quota = q2
+                except Exception:
+                    pass
+            if quota is None:
+                quota = _wait_quota(ws, sess2, start=0, timeout=8.0)
+        quota = quota or {}
+        st["total"] = int(quota.get("total") or 0)
+        st["plan"] = int(quota.get("plan") or 0)
+        st["gift"] = int(quota.get("gift") or 0)
         st["browser"] = bname
         st["ua_ver"] = chrome_ver
         st["events"] = _checkin_events(ws)[-4:]
@@ -890,7 +1011,8 @@ def _probe_checkin(cookies, do_checkin, log=None):
 def err_snapshot(status, ok=0):
     return {
         "ok": ok, "valid": 0, "today": 0, "checked": 0,
-        "daily": 0, "earned": 0, "status": (status or "查询失败")[:16],
+        "daily": 0, "earned": 0, "total": 0, "plan": 0, "gift": 0,
+        "status": (status or "查询失败")[:16],
         "upd": time.strftime("%H:%M:%S"),
     }
 
@@ -898,7 +1020,8 @@ def err_snapshot(status, ok=0):
 def db_snapshot(do_checkin=True, log=None):
     """查询豆包工作今日签到状态；未签到且 do_checkin=True 时自动签到。
 
-    返回 dict: ok / valid / today / checked / daily / earned / status / upd
+    返回 dict: ok / valid / today / checked / daily / earned / total / plan / gift / status / upd
+    total = 可用总额度（套餐 + 赠送），plan = 套餐剩余，gift = 赠送剩余
     不抛异常（错误写入 status 且 ok=0）。
     """
     now_s = time.strftime("%H:%M:%S")
@@ -965,6 +1088,9 @@ def db_snapshot(do_checkin=True, log=None):
         "today": 1 if signed else 0,
         "checked": 1 if checked else 0,
         "daily": daily, "earned": earned,
+        "total": int(st.get("total") or 0),
+        "plan": int(st.get("plan") or 0),
+        "gift": int(st.get("gift") or 0),
         "status": status[:16], "upd": now_s,
     }
 

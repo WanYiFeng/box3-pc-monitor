@@ -1212,3 +1212,43 @@ audio { width: 100%; height: 38px; filter: invert(0.92) hue-rotate(180deg); }
 .update-overlay-title { font-size: 16px; font-weight: 700; }
 .update-overlay-sub { font-size: 12.5px; color: var(--dim); }
 .spinner.sm { width: 13px; height: 13px; border-width: 2px; display: inline-block; vertical-align: -2px; margin-right: 4px; }
+
+/* ---- 页签编排（侧边栏「编排」按钮 + 弹窗） ---- */
+.nav-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.nav-edit-btn {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 7px; border-radius: 7px; cursor: pointer;
+  font: inherit; font-size: 11px; font-weight: 600; letter-spacing: 0;
+  color: var(--dim); background: rgba(148, 163, 184, 0.08);
+  border: 1px solid var(--line);
+}
+.nav-edit-btn:hover { color: var(--cyan); border-color: rgba(34, 211, 238, 0.45); background: rgba(34, 211, 238, 0.1); }
+.tab-edit-mask {
+  position: fixed; inset: 0; z-index: 70;
+  background: rgba(4, 8, 18, 0.66); backdrop-filter: blur(3px);
+  display: flex; align-items: center; justify-content: center;
+}
+.tab-edit {
+  width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 56px); overflow: auto;
+  padding: 18px 20px; border-radius: 16px;
+  border: 1px solid var(--line-strong); background: #0d1527;
+  box-shadow: 0 26px 80px rgba(0, 0, 0, 0.55);
+}
+.tab-edit-sub { font-size: 12px; color: var(--dim); line-height: 1.6; margin: 4px 0 12px; }
+.tab-edit-list { display: flex; flex-direction: column; gap: 6px; }
+.tab-edit-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 7px 10px; border-radius: 10px;
+  background: var(--panel); border: 1px solid var(--line);
+}
+.tab-edit-row.off { opacity: 0.6; }
+.tab-edit-eye {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; border-radius: 8px; cursor: pointer;
+  color: var(--cyan); background: rgba(34, 211, 238, 0.12); border: 1px solid rgba(34, 211, 238, 0.3);
+}
+.tab-edit-row.off .tab-edit-eye { color: var(--faint); background: transparent; border-color: var(--line); }
+.tab-edit-name { font-size: 13.5px; font-weight: 600; color: var(--txt); }
+.tab-edit-state { font-size: 11.5px; color: var(--green); }
+.tab-edit-state.off { color: var(--faint); }
+.tab-edit .spacer { flex: 1; }

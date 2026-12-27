@@ -92,7 +92,7 @@ function updateLogin() {
     <div v-if="!wb" class="card">
       <div class="empty-state">
         <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.6 6.1.8-4.5 4.2 1.2 6L12 16.8 6.6 19.6l1.2-6L3.3 9.4l6.1-.8L12 3Z"/></svg>
-        <div>还没有查询过 WorkBuddy 积分。设备连接后会自动查询并签到，也可以现在手动查询。</div>
+        <div>还没有查询过签腾讯（WorkBuddy）积分。设备连接后会自动查询并签到，也可以现在手动查询。</div>
         <button class="btn primary" :disabled="loading || state.busy.wb" @click="refresh(true)">
           <span v-if="loading" class="spinner"></span>立即查询并签到
         </button>
@@ -102,7 +102,7 @@ function updateLogin() {
     <template v-else>
       <div class="card">
         <div class="card-head">
-          <div class="card-title">WorkBuddy 积分</div>
+          <div class="card-title">签腾讯（WorkBuddy）积分</div>
           <div class="spacer"></div>
           <span v-if="loading" class="chip violet"><span class="spinner" style="width:11px;height:11px;border-width:1.5px"></span>查询中…</span>
           <span class="chip" :class="statusClass">
@@ -171,7 +171,7 @@ function updateLogin() {
           <div class="hint mt-16">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v.01M11 12h1v4h1"/></svg>
             <div>
-              触发时机：连接设备时、设备按 <b>K0</b> 或进入积分页、设备点“同步”，以及控制台每 {{ refreshMin }} 分钟自动查询一次。今日未签到会自动调用签到接口（幂等，重复调用不会多扣）。
+              触发时机：连接设备时、设备按 <b>K0</b> 或进入「签腾讯」页、设备点“同步”，以及控制台每 {{ refreshMin }} 分钟自动查询一次。今日未签到会自动调用签到接口（幂等，重复调用不会多扣）。
             </div>
           </div>
         </div>

@@ -1,12 +1,13 @@
 /* ui.c - hand-drawn 320x240 Chinese dashboard for the BOX3 PC monitor.
  *
- * Five pages (tap the top tabs, swipe left/right, or press K2/K1/K0):
+ * Six pages (tap the top tabs, swipe left/right, or press K2/K1/K0):
  *   page 0  电脑监控  - 顶部下载/上传网速，处理器/显卡/内存/显存四卡片，连接状态
  *   page 1  语音助手  - 麦克风状态、音量柱、中文字幕，点击说话
- *   page 2  积分签到  - 剩余积分、连续签到、今日签到、同步按钮
+ *   page 2  签腾讯    - WorkBuddy(腾讯) 剩余积分、连续签到、今日签到、同步按钮
  *   page 3  无线网络  - WiFi 扫描列表、屏幕键盘输入密码、连接状态、忘记网络
  *   page 4  硬盘      - "负一屏"，位于电脑监控左侧：每屏 6 块硬盘的容量占用 +
  *                       读取/写入速度，超过 6 块时上下滑动翻页（右侧滚动条 + 标题页码）
+ *   page 5  豆包签到  - 豆包工作累计获得额度、每日签到奖励、今日签到状态、同步按钮
  * Keys: K0 = next page, K2 = previous page, K1 = voice assistant (RES is hardware reset).
  * All labels are Chinese. Digits / units (%, GB, MB/s) keep the bitmap fonts
  * in fonts.c; Chinese glyphs are 16x16 1-bit SimSun in fonts_cjk.c.
@@ -46,6 +47,7 @@ static inline uint16_t rgb(unsigned r, unsigned g, unsigned b)
 #define C_GREEN    rgb(52, 211, 153)
 #define C_PINK     rgb(244, 114, 182)
 #define C_RED      rgb(248, 113, 113)
+#define C_BLUE     rgb(96, 165, 250)
 
 static inline uint16_t mix565(uint16_t dst, uint16_t src, uint32_t a)
 {
@@ -510,11 +512,16 @@ static void draw_mic(int cx, int cy, uint16_t c, uint32_t a)
 
 /* visual tab order on screen: 硬盘 (负一屏) is the leftmost tab, then 电脑监控 ... */
 static const ui_page_t k_tab_order[UI_PAGE_COUNT] = {
-    UI_PAGE_DISK, UI_PAGE_MONITOR, UI_PAGE_VOICE, UI_PAGE_WB, UI_PAGE_WIFI
+    UI_PAGE_DISK, UI_PAGE_MONITOR, UI_PAGE_VOICE, UI_PAGE_WB, UI_PAGE_DB, UI_PAGE_WIFI
+};
+/* circular swipe order (K0/K2, swipe, next-page): matches the on-screen tabs
+ * from 电脑监控 rightwards, wrapping 无线网络 -> 硬盘 -> 电脑监控 */
+static const ui_page_t k_page_ring[UI_PAGE_COUNT] = {
+    UI_PAGE_MONITOR, UI_PAGE_VOICE, UI_PAGE_WB, UI_PAGE_DB, UI_PAGE_WIFI, UI_PAGE_DISK
 };
 static void draw_pager(int active)
 {
-    const uint16_t cols[UI_PAGE_COUNT] = { C_PINK, C_CYAN, C_VIOLET, C_GREEN, C_AMBER };
+    const uint16_t cols[UI_PAGE_COUNT] = { C_PINK, C_CYAN, C_VIOLET, C_GREEN, C_BLUE, C_AMBER };
     const int w = 12, h = 4, gap = 4;
     int total = UI_PAGE_COUNT * w + (UI_PAGE_COUNT - 1) * gap;
     int x0 = (UI_W - total) / 2, y = 11;
@@ -529,7 +536,8 @@ static const char *page_title(ui_page_t p)
 {
     switch (p) {
     case UI_PAGE_VOICE: return "语音助手";
-    case UI_PAGE_WB:    return "积分签到";
+    case UI_PAGE_WB:    return "签腾讯";
+    case UI_PAGE_DB:    return "豆包签到";
     case UI_PAGE_WIFI:  return "无线网络";
     case UI_PAGE_DISK:  return "硬盘";
     default:            return "电脑监控";
@@ -541,6 +549,7 @@ static uint16_t page_accent(ui_page_t p)
     switch (p) {
     case UI_PAGE_VOICE: return C_VIOLET;
     case UI_PAGE_WB:    return C_GREEN;
+    case UI_PAGE_DB:    return C_BLUE;
     case UI_PAGE_WIFI:  return C_AMBER;
     case UI_PAGE_DISK:  return C_PINK;
     default:            return C_CYAN;
@@ -625,6 +634,9 @@ typedef struct {
     /* workbuddy page */
     ui_wb_t    wb;
 
+    /* doubao check-in page */
+    ui_db_t    db;
+
     /* wifi page */
     net_status_t net;
     wifi_view_t  wview;
@@ -693,7 +705,7 @@ static void draw_links(void)
     draw_icon_wifi(cx, cy, col[0]);
 }
 
-/* shared top bar: Chinese title, 5-page pager, three status icons */
+/* shared top bar: Chinese title, 6-page pager, three status icons */
 static void draw_top(const char *title, uint16_t accent, int page_idx)
 {
     draw_mixed(10, 6, &font_md, accent, 255, title);
@@ -728,7 +740,7 @@ static void render_splash(int64_t now_ms)
 
     fill_rrect(140, 64, 40, 4, 2, C_CYAN, 255);
     draw_mixed_center(160, 80, &font_lg, C_TXT, 255, "桌面助手");
-    draw_mixed_center(160, 108, &font_sm, C_DIM, 255, "电脑监控 · 语音助手 · 积分签到");
+    draw_mixed_center(160, 108, &font_sm, C_DIM, 255, "电脑监控 · 语音助手 · 签腾讯");
 
     int phase = (int)((now_ms / 80) % 12);
     for (int i = 0; i < 4; i++) {
@@ -1143,7 +1155,7 @@ static void render_wb(int64_t now_ms)
     char buf[72], num[24];
     const ui_wb_t *w = &U.wb;
     fill_rect(0, 0, UI_W, UI_H, C_BG, 255);
-    draw_top("积分签到", C_GREEN, 2);
+    draw_top("签腾讯", C_GREEN, 2);
 
     if (!w->valid) {
         draw_card(36, 46, 248, 148, 14);
@@ -1249,6 +1261,95 @@ static void render_wb(int64_t now_ms)
         draw_spinner(276, 213, 9.0f, now_ms, C_GREEN);
     } else {
         fill_rrect(bx, by, bwid, bh, 15, C_GREEN, 255);
+        draw_mixed_center(276, 205, &font_md, C_BG, 255, "同步");
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* page 5: 豆包工作（DoubaoWork）check-in                              */
+/* ------------------------------------------------------------------ */
+static void render_db(int64_t now_ms)
+{
+    char buf[72], num[24];
+    const ui_db_t *w = &U.db;
+    fill_rect(0, 0, UI_W, UI_H, C_BG, 255);
+    draw_top("豆包签到", C_BLUE, (int)UI_PAGE_DB);
+
+    if (!w->valid) {
+        draw_card(36, 46, 248, 148, 14);
+        if (w->loading) {
+            draw_spinner(160, 88, 20.0f, now_ms, C_BLUE);
+            draw_mixed_center(160, 120, &font_lg, C_TXT, 255, "正在查询豆包额度");
+            draw_mixed_center(160, 144, &font_sm, C_DIM, 255, "正在读取豆包工作登录态");
+        } else {
+            fill_circle(160, 80, 16.0f, C_AMBER, 255);
+            draw_mixed_center(160, 72, &font_lg, C_BG, 255, "!");
+            draw_mixed_center(160, 108, &font_lg, C_TXT, 255, "暂无豆包数据");
+            draw_mixed_center(160, 132, &font_sm, C_DIM, 255, "按 K0 键或点击屏幕同步");
+            if (w->status[0])
+                draw_mixed_center(160, 154, &font_sm, C_AMBER, 255, w->status);
+        }
+        draw_mixed_center(160, 210, &font_sm, C_FAINT, 255, "每日自动签到");
+        return;
+    }
+
+    uint16_t acc = w->ok ? C_BLUE : C_AMBER;
+
+    /* ---- cumulative credits hero card ---- */
+    draw_card(8, 34, 304, 94, 12);
+    draw_mixed(20, 42, &font_md, C_DIM, 255, "累计获得额度");
+    if (w->earned > 0) {
+        int ipart = w->earned;
+        if (ipart > 99999) ipart = 99999;
+        snprintf(num, sizeof(num), "%d", ipart);
+        int bw = draw_text(18, 56, &font_big, C_TXT, 255, num);
+        draw_mixed(18 + bw + 4, 80, &font_md, C_DIM, 255, "点");
+    } else {
+        draw_mixed(18, 68, &font_md, C_FAINT, 255, "暂无累计数据");
+    }
+    if (w->daily > 0) {
+        draw_mixed_right(300, 42, &font_sm, C_DIM, 255, "每日签到");
+        snprintf(buf, sizeof(buf), "+%d 额度", w->daily);
+        draw_mixed_right(300, 64, &font_lg, w->today ? C_GREEN : C_AMBER, 255, buf);
+    }
+    draw_mixed(20, 106, &font_sm, C_FAINT, 255, "每周一签到额度翻倍");
+
+    /* ---- today's check-in card: labels left, big reward right ---- */
+    draw_card(8, 134, 304, 58, 10);
+    draw_mixed(16, 142, &font_md, w->today ? C_GREEN : C_AMBER, 255, "今日签到");
+    if (w->today) {
+        draw_mixed(16, 167, &font_sm, w->checked_now ? C_GREEN : C_DIM, 255,
+                   w->checked_now ? "刚刚签到" : "已签到 · 明日可再签");
+    } else {
+        draw_mixed(16, 167, &font_sm, C_AMBER, 255, "待签到 · 将自动签到");
+    }
+    snprintf(buf, sizeof(buf), "+%d", w->daily > 0 ? w->daily : 200);
+    int pw = text_w(&font_val, buf);
+    if (pw <= 90) {
+        draw_text(302 - pw, 145, &font_val, w->today ? C_TXT : C_AMBER, 255, buf);
+    } else {
+        int p2 = text_w(&font_lg, buf);
+        draw_text(302 - p2, 151, &font_lg, w->today ? C_TXT : C_AMBER, 255, buf);
+    }
+
+    /* ---- footer: status + last-sync time (big digits) + sync button ---- */
+    if (w->status[0]) draw_mixed(12, 196, &font_sm, acc, 255, w->status);
+    if (w->upd[0]) {
+        int ux = 12;
+        ux += draw_mixed(ux, 214, &font_sm, C_FAINT, 255, "上次同步 ");
+        ux += draw_mixed(ux, 214, &font_lg, C_DIM, 255, w->upd);
+        draw_mixed(ux + 5, 214, &font_sm, C_FAINT, 255, "自动签到");
+    } else {
+        draw_mixed(12, 214, &font_sm, C_FAINT, 255, "每日自动签到");
+    }
+
+    const int bx = 246, by = 198, bwid = 60, bh = 30;
+    if (w->loading) {
+        fill_rrect(bx, by, bwid, bh, 15, C_BORDER, 255);
+        fill_rrect(bx + 1, by + 1, bwid - 2, bh - 2, 14, C_CARD, 255);
+        draw_spinner(276, 213, 9.0f, now_ms, C_BLUE);
+    } else {
+        fill_rrect(bx, by, bwid, bh, 15, C_BLUE, 255);
         draw_mixed_center(276, 205, &font_md, C_BG, 255, "同步");
     }
 }
@@ -1659,6 +1760,7 @@ void ui_init(uint16_t *fb, uint16_t *shadow)
     U.dirty = true;
     U.anim = 8;
     U.wb.daily = 100;
+    U.db.daily = 200;
     U.wview = WVIEW_LIST;
     U.wsel = 0;
 }
@@ -1767,10 +1869,13 @@ void ui_next_page(int dir)
 {
     /* don't swipe away while the password keyboard is open */
     if (U.page == UI_PAGE_WIFI && U.wview == WVIEW_PASS) return;
-    int p = (int)U.page + (dir < 0 ? -1 : 1);
-    p %= (int)UI_PAGE_COUNT;
+    int cur = 0;
+    for (int i = 0; i < UI_PAGE_COUNT; i++) {
+        if (k_page_ring[i] == U.page) { cur = i; break; }
+    }
+    int p = (cur + (dir < 0 ? -1 : 1)) % (int)UI_PAGE_COUNT;
     if (p < 0) p += (int)UI_PAGE_COUNT;
-    ui_set_page((ui_page_t)p);
+    ui_set_page(k_page_ring[p]);
 }
 
 void ui_scroll_page(int dir)
@@ -1796,7 +1901,7 @@ ui_action_t ui_tap(int x, int y)
     U.dirty = true;
     U.anim = 6;
     if (y < 29) {
-        /* top bar: five page tabs (64 px each, left to right = 硬盘/监控/语音/积分/网络) */
+        /* top bar: six page tabs (left to right = 硬盘/监控/语音/签腾讯/豆包/网络) */
         int idx = x / (UI_W / UI_PAGE_COUNT);
         if (idx < 0) idx = 0;
         if (idx >= UI_PAGE_COUNT) idx = UI_PAGE_COUNT - 1;
@@ -1813,6 +1918,9 @@ ui_action_t ui_tap(int x, int y)
         return UI_ACT_TOGGLE_VOICE;
     case UI_PAGE_WB:
         if (!U.wb.loading) return UI_ACT_WB_REFRESH;
+        return UI_ACT_NONE;
+    case UI_PAGE_DB:
+        if (!U.db.loading) return UI_ACT_DB_REFRESH;
         return UI_ACT_NONE;
     case UI_PAGE_WIFI:
         return wifi_tap(x, y);
@@ -1835,6 +1943,25 @@ void ui_set_wb_loading(bool loading)
 {
     if (U.wb.loading != loading) {
         U.wb.loading = loading;
+        U.dirty = true;
+        U.anim = 6;
+    }
+}
+
+void ui_set_db(const ui_db_t *db)
+{
+    if (!db) return;
+    U.db = *db;
+    U.db.status[sizeof(U.db.status) - 1] = 0;
+    U.db.upd[sizeof(U.db.upd) - 1] = 0;
+    U.dirty = true;
+    U.anim = 6;
+}
+
+void ui_set_db_loading(bool loading)
+{
+    if (U.db.loading != loading) {
+        U.db.loading = loading;
         U.dirty = true;
         U.anim = 6;
     }
@@ -1926,6 +2053,7 @@ bool ui_frame(const ui_stats_t *st, bool connected, int64_t now_ms, float dt_s)
              || (U.page == UI_PAGE_VOICE &&
                  (U.vstate == UI_VOICE_LISTENING || U.vstate == UI_VOICE_THINKING))
              || (U.page == UI_PAGE_WB && U.wb.loading)
+             || (U.page == UI_PAGE_DB && U.db.loading)
              || (U.page == UI_PAGE_WIFI &&
                  (U.net.scanning || U.net.state == NET_STATE_CONNECTING ||
                   U.wview == WVIEW_CONNECTING));
@@ -1945,6 +2073,7 @@ bool ui_frame(const ui_stats_t *st, bool connected, int64_t now_ms, float dt_s)
         switch (U.page) {
         case UI_PAGE_VOICE: render_voice(now_ms); break;
         case UI_PAGE_WB:    render_wb(now_ms);    break;
+        case UI_PAGE_DB:    render_db(now_ms);    break;
         case UI_PAGE_DISK:  render_disk(&U.st, now_ms); break;
         default:            render_monitor(&U.st, now_ms); break;
         }

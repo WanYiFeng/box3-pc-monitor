@@ -1,4 +1,4 @@
-/* main.c - BOX3 hub firmware (v1.5.16)
+/* main.c - BOX3 hub firmware (v1.5.18)
  *
  * Transports (same line protocol over all of them, replies go to the most
  * recently active one):
@@ -8,7 +8,7 @@
  *
  * Line protocol (PC <-> BOX3), identical over USB and TCP:
  *   PC -> BOX3 : {"cpu":..} telemetry JSON, PING, VER, SHOT, WIFI, WIFI_SCAN,
- *                WB {json}, WB_BUSY, PAGE n, SCROLL d, KEY k0|k1|k2, TAP x y,
+ *                WB {json}, WB_BUSY, DB {json}, DB_BUSY, PAGE n, SCROLL d, KEY k0|k1|k2, TAP x y,
  *                SLEEP 0|1 (backlight off/on), SLEEP (query),
  *                VOICE_TEXT <utf8>, VOICE_SENT, VOICE_ERR <msg>
  *   BOX3 -> PC : PONG fw=.. board=.. alloc=.. mic=.. codec=.. page=.. heap=..
@@ -17,7 +17,7 @@
  *                VER fw=.. project=.. date=.. time=.. idf=.. keys=.. net=..,
  *                WIFI state=.. ip=.. rssi=.. scan=0|1 ble=.. has=0|1 ssid=<rest>,
  *                SHOT w h bytes + raw RGB565,
- *                WB_REQ, VOICE_START, AUDIO <nbytes>\n + raw mono PCM (16k s16le),
+ *                WB_REQ, DB_REQ, VOICE_START, AUDIO <nbytes>\n + raw mono PCM (16k s16le),
  *                VOICE_END, VOICE_CANCEL (recording discarded, e.g. page switched)
  * Buttons / touch:
  *   K0 (GPIO0, BOOT)   -> next page
@@ -89,6 +89,9 @@ static SemaphoreHandle_t s_shot_sem;  /* ui_task -> shot_task handoff */
 static ui_wb_t s_wb_shared;
 static bool s_wb_pending;
 static bool s_wb_busy;
+static ui_db_t s_db_shared;
+static bool s_db_pending;
+static bool s_db_busy;
 static int s_voice_evt;                /* 0 none, 1 text, 2 sent, 3 error */
 static char s_voice_msg[VTEXT_MAX];
 
@@ -302,6 +305,29 @@ static void handle_wb(const char *json)
     xSemaphoreGive(s_lock);
 }
 
+static void handle_db(const char *json)
+{
+    ui_db_t db;
+    memset(&db, 0, sizeof(db));
+    db.valid = true;
+    float v;
+    if (json_num(json, "valid", &v)) db.valid = v > 0.5f;
+    db.ok = json_num(json, "ok", &v) && v > 0.5f;
+    if (json_num(json, "daily", &v)) db.daily = (int)(v + 0.5f);
+    if (json_num(json, "earned", &v)) db.earned = (int)(v + 0.5f);
+    if (json_num(json, "today", &v)) db.today = v > 0.5f;
+    if (json_num(json, "checked", &v)) db.checked_now = v > 0.5f;
+    json_str(json, "status", db.status, sizeof(db.status));
+    json_str(json, "upd", db.upd, sizeof(db.upd));
+    db.loading = false;
+
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_db_shared = db;
+    s_db_pending = true;
+    s_db_busy = false;
+    xSemaphoreGive(s_lock);
+}
+
 /* ------------------------------------------------------------------ */
 /* transports: USB serial / WiFi TCP                                   */
 /* ------------------------------------------------------------------ */
@@ -471,6 +497,12 @@ static void handle_line(char *line)
         xSemaphoreTake(s_lock, portMAX_DELAY);
         s_wb_busy = true;
         xSemaphoreGive(s_lock);
+    } else if (strncmp(line, "DB ", 3) == 0) {
+        handle_db(line + 3);
+    } else if (strncmp(line, "DB_BUSY", 7) == 0) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        s_db_busy = true;
+        xSemaphoreGive(s_lock);
     } else if (strncmp(line, "PAGE ", 5) == 0) {
         int p = atoi(line + 5);
         if (p >= 0 && p < (int)UI_PAGE_COUNT) post_evt(EV_PAGE, p, 0);
@@ -603,6 +635,13 @@ static void wb_request(bool connected)
     send_line("WB_REQ\n");
 }
 
+static void db_request(bool connected)
+{
+    if (!connected) return;
+    ui_set_db_loading(true);
+    send_line("DB_REQ\n");
+}
+
 /* Ask audio_task to end the recording. It flushes the pending tail frame,
  * sends VOICE_END and sets s_voice_stop_ack; ui_task then switches to THINKING. */
 static void voice_stop(bool connected)
@@ -652,13 +691,15 @@ static void voice_start(bool connected, int64_t now_us)
     ui_set_voice_level(0.0f);
 }
 
-static void handle_tap(int x, int y, bool *want_toggle, bool *want_wb)
+static void handle_tap(int x, int y, bool *want_toggle, bool *want_wb, bool *want_db)
 {
     ui_action_t act = ui_tap(x, y);
     if (act == UI_ACT_TOGGLE_VOICE) {
         *want_toggle = true;
     } else if (act == UI_ACT_WB_REFRESH) {
         *want_wb = true;
+    } else if (act == UI_ACT_DB_REFRESH) {
+        *want_db = true;
     } else if (act == UI_ACT_WIFI_SCAN) {
         net_wifi_scan_start();
     } else if (act == UI_ACT_WIFI_CONNECT) {
@@ -876,6 +917,11 @@ static void ui_task(void *arg)
         s_wb_pending = false;
         bool wb_busy = s_wb_busy;
         s_wb_busy = false;
+        bool db_new = s_db_pending;
+        ui_db_t db_tmp = s_db_shared;
+        s_db_pending = false;
+        bool db_busy = s_db_busy;
+        s_db_busy = false;
         int vevt = s_voice_evt;
         s_voice_evt = 0;
         char vmsg[VTEXT_MAX];
@@ -892,6 +938,8 @@ static void ui_task(void *arg)
         if (connected && !was_connected) {
             ui_set_wb_loading(true);
             send_line("WB_REQ\n");
+            ui_set_db_loading(true);
+            send_line("DB_REQ\n");
         }
         if (!connected && was_connected) {
             if (s_voice_state != UI_VOICE_IDLE) {
@@ -909,6 +957,10 @@ static void ui_task(void *arg)
         /* -------- workbuddy snapshot from pc -------- */
         if (wb_new) ui_set_wb(&wb_tmp);
         else if (wb_busy) ui_set_wb_loading(true);
+
+        /* -------- doubao check-in snapshot from pc -------- */
+        if (db_new) ui_set_db(&db_tmp);
+        else if (db_busy) ui_set_db_loading(true);
 
         /* -------- voice result from pc -------- */
         if (vevt == 1) {
@@ -943,6 +995,7 @@ static void ui_task(void *arg)
         /* -------- input events: keys / touch / PC debug commands -------- */
         bool want_toggle = false;
         bool want_wb = false;
+        bool want_db = false;
         ui_evt_t e;
         while (xQueueReceive(s_evt_q, &e, 0) == pdTRUE) {
             switch (e.kind) {
@@ -950,7 +1003,7 @@ static void ui_task(void *arg)
             case EV_PAGE_PREV: ui_next_page(-1); break;
             case EV_KEY_VOICE: want_toggle = true; break;
             case EV_SWIPE_V: ui_scroll_page(e.a); break;
-            case EV_TAP: handle_tap(e.a, e.b, &want_toggle, &want_wb); break;
+            case EV_TAP: handle_tap(e.a, e.b, &want_toggle, &want_wb, &want_db); break;
             case EV_PAGE:
                 if (e.a >= 0 && e.a < (int)UI_PAGE_COUNT) ui_set_page((ui_page_t)e.a);
                 break;
@@ -990,8 +1043,13 @@ static void ui_task(void *arg)
             if (ui_get_page() == UI_PAGE_WB) wb_request(connected);
             else ui_set_page(UI_PAGE_WB);
         }
+        if (want_db) {
+            if (ui_get_page() == UI_PAGE_DB) db_request(connected);
+            else ui_set_page(UI_PAGE_DB);
+        }
         ui_page_t page = ui_get_page();
         if (connected && page == UI_PAGE_WB && prev_page != UI_PAGE_WB) wb_request(connected);
+        if (connected && page == UI_PAGE_DB && prev_page != UI_PAGE_DB) db_request(connected);
         prev_page = page;
 
         /* -------- voice session bookkeeping (capture runs in audio_task) -------- */

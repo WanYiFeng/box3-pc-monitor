@@ -96,6 +96,7 @@ export const actions = {
   shot() { return request('/api/shot', {}) },
   saveSettings(patch) { return request('/api/settings', patch) },
   wbRefresh(checkin) { return request('/api/wb/refresh', { checkin }) },
+  dbRefresh(checkin) { return request('/api/db/refresh', { checkin }) },
   wbLoginRefresh(openClient) { return request('/api/wb/login/refresh', { open_client: openClient !== false }) },
   wbLoginInfo() { return request('/api/wb/login', undefined, 'GET') },
   say(text, autoSend) { return request('/api/voice/say', { text, auto_send: autoSend }) },

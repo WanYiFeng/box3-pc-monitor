@@ -25,7 +25,8 @@ datas = [
 ]
 binaries = []
 hidden = [
-    "pcmon", "desktop", "box3_ble", "screen_schedule", "updater",
+    "pcmon", "doubao_checkin", "desktop", "box3_ble", "screen_schedule", "updater",
+    "cryptography",
     "serial", "serial.tools", "serial.tools.list_ports",
     "esptool",
     "psutil", "numpy", "winreg",
@@ -33,7 +34,7 @@ hidden = [
     "win32com", "win32com.client", "pythoncom", "pywintypes",
 ]
 
-for pkg in ("sherpa_onnx", "pystray", "bleak", "PIL", "esptool"):
+for pkg in ("sherpa_onnx", "pystray", "bleak", "PIL", "esptool", "cryptography"):
     try:
         d, b, h = collect_all(pkg)
         datas += d

@@ -94,8 +94,9 @@ GUI_DIR = os.path.join(HERE, "gui")
 DIST_DIR = os.path.join(GUI_DIR, "dist")
 UPLOAD_DIR = os.path.join(CACHE_DIR, "uploads")
 PREVIEW_PNG = os.path.join(CACHE_DIR, "preview.png")
-APP_VERSION = "1.5.4"
+APP_VERSION = "1.5.5"
 SCREEN_CONFIG = os.path.join(DATA_DIR, "screen_schedule.json")
+TAB_LAYOUT_FILE = os.path.join(DATA_DIR, "tab_layout.json")   # 侧边栏页签编排（顺序 / 显示）
 CONSOLE_LOG = os.path.join(DATA_DIR, "console.log")   # 运行日志落盘，便于回溯偶发断链
 CONSOLE_LOG_MAX = 1024 * 1024
 MIN_SLEEP_FW = "1.5.16"     # first firmware with the SLEEP / SLEEP_STATE protocol
@@ -103,8 +104,60 @@ MIN_SLEEP_FW = "1.5.16"     # first firmware with the SLEEP / SLEEP_STATE protoc
 for _d in (CACHE_DIR, UPLOAD_DIR, pm.RECORDINGS_DIR):
     os.makedirs(_d, exist_ok=True)
 
-PAGE_NAMES = {0: "电脑监控", 1: "语音助手", 2: "积分签到", 3: "无线网络", 4: "硬盘"}
+# 设备页索引 -> 名称（与固件 ui_page_t 一致：5 = 豆包签到）
+PAGE_NAMES = {0: "电脑监控", 1: "语音助手", 2: "签腾讯", 3: "无线网络", 4: "硬盘", 5: "豆包签到"}
 KEYS = ("k0", "k1", "k2")
+
+# 控制台侧边栏页签（可编排：顺序 + 显示/隐藏；前端 App.vue 按同一 id 渲染）
+CONSOLE_TABS = ("overview", "wifi", "monitor", "voice", "wb", "db", "screen", "update", "firmware")
+
+
+def _sanitize_tabs(order, hidden, base=None):
+    """规范化页签编排：order 必须是 CONSOLE_TABS 的全排列；hidden 是其子集，
+    且至少保留一个可见页签。非法输入回退默认。"""
+    base_order = list(base or CONSOLE_TABS)
+    seen = []
+    if isinstance(order, (list, tuple)):
+        for t in order:
+            t = str(t)
+            if t in CONSOLE_TABS and t not in seen:
+                seen.append(t)
+    for t in base_order:
+        if t not in seen:
+            seen.append(t)
+    hide = []
+    if isinstance(hidden, (list, tuple)):
+        for t in hidden:
+            t = str(t)
+            if t in CONSOLE_TABS and t not in hide:
+                hide.append(t)
+    # 至少保留一个页签可见（优先保留 设备概览）
+    if len(hide) >= len(seen):
+        keep = "overview" if "overview" in seen else seen[0]
+        hide = [t for t in hide if t != keep]
+    return seen, hide
+
+
+def _load_tab_layout():
+    order, hidden = list(CONSOLE_TABS), []
+    try:
+        with open(TAB_LAYOUT_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        order, hidden = _sanitize_tabs(d.get("tab_order"), d.get("tab_hidden"))
+    except Exception:
+        pass
+    return order, hidden
+
+
+def _save_tab_layout(order, hidden):
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        tmp = TAB_LAYOUT_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"tab_order": list(order), "tab_hidden": list(hidden)}, f, ensure_ascii=False)
+        os.replace(tmp, TAB_LAYOUT_FILE)
+    except Exception:
+        pass
 
 
 # --------------------------------------------------------------------------
@@ -246,10 +299,16 @@ class AppState:
             "auto_wb": True,
             "auto_checkin": True,
             "auto_login_update": True,
+            "db_refresh": 300.0,
+            "auto_db": True,
+            "auto_db_checkin": True,
             "auto_send": True,
             "auto_preview": True,
             "preview_interval": 3.0,
         }
+        _tab_order, _tab_hidden = _load_tab_layout()
+        self.settings["tab_order"] = _tab_order
+        self.settings["tab_hidden"] = _tab_hidden
         self.device = {
             "connected": False, "opened": False, "port": None,
             "want_connect": True, "want_port": None,
@@ -276,6 +335,8 @@ class AppState:
         self.wb_loading = False
         self.wb_login = pm.wb_login_info()
         self.wb_login_updating = False
+        self.db = None
+        self.db_loading = False
         self.voice = {
             "state": "idle", "text": "", "err": "",
             "recording": False,
@@ -405,6 +466,7 @@ class Hub(threading.Thread):
         self.asr = pm.AsrEngine()
         self.voice = pm.VoiceWorker(self.link, self.asr, auto_send=True)
         self.wbw = pm.WbWorker(self.link, enabled=True)
+        self.dbw = pm.DbWorker(self.link, enabled=True)
         self.flashing = False
         self._next_try = 0.0
         self._shot_busy = False
@@ -422,6 +484,7 @@ class Hub(threading.Thread):
         self.voice.on_text = self._on_voice_text
         self.voice.on_state = self._on_voice_state
         self.wbw.on_result = self._on_wb_result
+        self.dbw.on_result = self._on_db_result
 
     # ---------- callbacks from worker threads ----------
     def _on_voice_text(self, text):
@@ -451,6 +514,13 @@ class Hub(threading.Thread):
         status = str(data.get("status") or "")
         if "过期" in status or "无法读取" in status:
             self._maybe_auto_login_update()
+
+    def _on_db_result(self, snap):
+        data = dict(snap)
+        data["ts"] = time.time()
+        with self.st.lock:
+            self.st.db = data
+            self.st.db_loading = False
 
     # ---------- WorkBuddy login-state auto refresh ----------
     def _wb_login_watch_loop(self):
@@ -528,6 +598,7 @@ class Hub(threading.Thread):
         last_tele = 0.0
         last_ka = 0.0
         last_wb = 0.0
+        last_db = 0.0
         last_preview = 0.0
         last_ping = 0.0
         while not self.stop_evt.is_set():
@@ -585,6 +656,10 @@ class Hub(threading.Thread):
                 if settings["auto_wb"] and now - last_wb >= float(settings["wb_refresh"]):
                     last_wb = now
                     self._wb_request(bool(settings["auto_checkin"]))
+
+                if settings.get("auto_db", True) and now - last_db >= float(settings.get("db_refresh", 300.0)):
+                    last_db = now
+                    self._db_request(bool(settings.get("auto_db_checkin", True)))
 
                 # 自动预览放后台线程截图，绝不阻塞遥测推送
                 if (settings["auto_preview"] and not self.st.voice["recording"]
@@ -740,6 +815,7 @@ class Hub(threading.Thread):
                     d["ver"] = _parse_kv(ver, "VER")
                 self._last_payload = None
                 self.st.wb_loading = False
+                self.st.db_loading = False
             how = "WiFi" if kind == "wifi" else "USB 串口"
             ulog("已连接（%s）%s · %s" % (how, label, pong), "ok")
             if ver:
@@ -752,6 +828,7 @@ class Hub(threading.Thread):
             except Exception:
                 pass
             self._wb_request(bool(self.st.settings["auto_checkin"]))
+            self._db_request(bool(self.st.settings.get("auto_db_checkin", True)))
             return
 
         try:
@@ -794,6 +871,31 @@ class Hub(threading.Thread):
             return
         self.wbw.request(auto_checkin=checkin)
         ulog("正在查询 WorkBuddy 积分%s..." % ("并自动签到" if checkin else "（仅查询）"))
+
+    def _db_request(self, checkin):
+        with self.st.lock:
+            self.st.db_loading = True
+        if self.dbw._busy.locked():            # 已有一轮查询在进行，不重复排队
+            return
+        self.dbw.request(auto_checkin=checkin)
+        ulog("正在查询豆包工作额度%s..." % ("并自动签到" if checkin else "（仅查询）"))
+
+    def _db_refresh_offline(self, checkin):
+        """设备未连接时也能从控制台手动刷新豆包签到（结果留在控制台状态里）。"""
+        with self.st.lock:
+            self.st.db_loading = True
+        snap = pm.db_snapshot(do_checkin=checkin)
+        self._on_db_result(snap)
+        if self.link.is_open():
+            try:
+                self.link.send_line("DB " + json.dumps(snap, ensure_ascii=False, separators=(",", ":")))
+            except Exception:
+                pass
+        if snap.get("valid"):
+            ulog("豆包工作: %s | 累计 %d 点 | 每日 +%d" %
+                 (snap.get("status"), snap.get("earned", 0), snap.get("daily", 0)), "ok")
+        elif snap.get("status"):
+            ulog("豆包签到未成功: %s" % snap.get("status"), "warn")
 
     def _init_asr(self):
         avail = self.asr.available()
@@ -849,6 +951,10 @@ class Hub(threading.Thread):
                 with self.st.lock:
                     checkin = bool(self.st.settings["auto_checkin"])
                 self._wb_request(checkin)
+            elif ev == "db_req":
+                with self.st.lock:
+                    checkin = bool(self.st.settings.get("auto_db_checkin", True))
+                self._db_request(checkin)
             elif ev == "voice_start":
                 with self.st.lock:
                     v = self.st.voice
@@ -1005,6 +1111,11 @@ class Hub(threading.Thread):
                         self._wb_request(bool(cmd[1]))
                     else:
                         threading.Thread(target=self._wb_refresh_offline, args=(bool(cmd[1]),), daemon=True).start()
+                elif kind == "db_refresh":
+                    if self.link.is_open():
+                        self._db_request(bool(cmd[1]))
+                    else:
+                        threading.Thread(target=self._db_refresh_offline, args=(bool(cmd[1]),), daemon=True).start()
                 elif kind == "say":
                     threading.Thread(target=self._say, args=(cmd[1], cmd[2]), daemon=True).start()
                 elif kind == "shot":
@@ -1419,6 +1530,9 @@ def build_state():
             "wb_loading": STATE.wb_loading,
             "wb_login": STATE.wb_login,
             "wb_login_updating": STATE.wb_login_updating,
+            "db": STATE.db,
+            "db_loading": STATE.db_loading,
+            "db_info": pm.db_env_info(),
             "voice": dict(STATE.voice),
             "preview": dict(STATE.preview),
             "wifi": {"devices": list(STATE.wifi.get("devices") or []),
@@ -1714,21 +1828,34 @@ class Handler(SimpleHTTPRequestHandler):
 
         if path == "/api/settings":
             patch = {}
+            layout_changed = False
             with STATE.lock:
                 cur = dict(STATE.settings)
-            for k in ("stream", "auto_wb", "auto_checkin", "auto_login_update", "auto_send", "auto_preview"):
+            for k in ("stream", "auto_wb", "auto_checkin", "auto_login_update",
+                      "auto_db", "auto_db_checkin", "auto_send", "auto_preview"):
                 if k in body:
                     patch[k] = _as_bool(body.get(k), cur[k])
             if "interval" in body:
                 patch["interval"] = round(_clampf(body.get("interval"), 0.2, 5.0, cur["interval"]), 2)
             if "wb_refresh" in body:
                 patch["wb_refresh"] = round(_clampf(body.get("wb_refresh"), 30.0, 3600.0, cur["wb_refresh"]), 1)
+            if "db_refresh" in body:
+                patch["db_refresh"] = round(_clampf(body.get("db_refresh"), 30.0, 3600.0, cur["db_refresh"]), 1)
             if "preview_interval" in body:
                 patch["preview_interval"] = round(_clampf(body.get("preview_interval"), 1.0, 30.0, cur["preview_interval"]), 1)
+            if "tab_order" in body or "tab_hidden" in body:
+                order, hidden = _sanitize_tabs(
+                    body.get("tab_order") if "tab_order" in body else cur.get("tab_order"),
+                    body.get("tab_hidden") if "tab_hidden" in body else cur.get("tab_hidden"),
+                    cur.get("tab_order"))
+                patch["tab_order"], patch["tab_hidden"] = order, hidden
+                layout_changed = True
             if patch:
                 HUB.cmdq.put(("settings", patch))
             with STATE.lock:
                 STATE.settings.update(patch)
+                if layout_changed:
+                    _save_tab_layout(STATE.settings.get("tab_order"), STATE.settings.get("tab_hidden"))
                 return self._json({"ok": True, "settings": dict(STATE.settings)})
 
         if path == "/api/screen/config":
@@ -1786,6 +1913,11 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/wb/refresh":
             checkin = _as_bool(body.get("checkin"), True)
             HUB.cmdq.put(("wb_refresh", checkin))
+            return self._json({"ok": True})
+
+        if path == "/api/db/refresh":
+            checkin = _as_bool(body.get("checkin"), True)
+            HUB.cmdq.put(("db_refresh", checkin))
             return self._json({"ok": True})
 
         if path == "/api/wb/login/refresh":

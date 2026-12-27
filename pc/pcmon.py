@@ -5,7 +5,8 @@ pcmon.py - BOX3 上位机伴侣程序 (ALIENTEK ESP32-S3 BOX3)
 
 功能:
   1. 采集电脑 CPU / 每核 / 内存 / GPU(NVIDIA) / 磁盘 / 网络 资源，经 USB 串口推给 BOX3 显示。
-  2. 响应 BOX3 的 WB_REQ: 查询 WorkBuddy 积分并自动每日签到，把结果推回屏幕。
+  2. 响应 BOX3 的 WB_REQ / DB_REQ: 查询 WorkBuddy 积分 / 豆包工作额度并自动每日签到，
+     把结果推回屏幕。
   3. 响应 BOX3 的语音请求 (VOICE_START / AUDIO / VOICE_END):
      保存 16k 单声道 WAV -> 离线语音识别 (sherpa-onnx) -> 注入 WorkBuddy 桌面端聊天框并发送。
 
@@ -23,6 +24,7 @@ Usage:
     python pcmon.py --screenshot out.png # 抓取 BOX3 当前屏幕为 PNG（可加 --wifi IP）
     python pcmon.py --snap out.png       # 边推数据边截图(默认 3s 后)
     python pcmon.py --wb-test            # 查询 WorkBuddy 积分/签到并打印 JSON
+    python pcmon.py --db-test            # 查询豆包工作签到并打印 JSON
     python pcmon.py --say "你好"         # 测试：把文字注入 WorkBuddy 并发送
     python pcmon.py --asr-test voice.wav # 测试：离线识别一个 WAV 文件
     python pcmon.py --list               # 列出串口
@@ -127,6 +129,11 @@ def load_wb_oracle(force=False):
 
 
 load_wb_oracle()
+
+try:
+    import doubao_checkin as dbc
+except Exception:                                    # pragma: no cover
+    dbc = None
 
 
 def _utf8_console():
@@ -1018,6 +1025,88 @@ class WbWorker:
 
 
 # --------------------------------------------------------------------------
+# 豆包工作（DoubaoWork）签到：读取客户端登录态 -> 无头浏览器打开活动页 -> 自动签到
+# （实现见 doubao_checkin.py；这里只做协议封装，和 WbWorker 同构）
+# --------------------------------------------------------------------------
+def _db_err_snapshot(status, ok=0):
+    return {
+        "ok": ok, "valid": 0, "today": 0, "checked": 0,
+        "daily": 0, "earned": 0, "status": status[:16],
+        "upd": time.strftime("%H:%M:%S"),
+    }
+
+
+def db_env_info():
+    """豆包工作运行环境摘要（是否安装/运行/浏览器），不含任何凭据。"""
+    if dbc is None:
+        return {"installed": False, "running": False, "exe": "", "data_dir": "",
+                "browser": "", "browser_path": "", "error": "缺少 doubao_checkin 模块"}
+    try:
+        return dbc.env_info()
+    except Exception as e:
+        return {"installed": False, "running": False, "exe": "", "data_dir": "",
+                "browser": "", "browser_path": "", "error": str(e)[:120]}
+
+
+def db_snapshot(do_checkin=True):
+    """查询豆包工作今日签到状态；未签到且 do_checkin=True 时自动完成签到。"""
+    if dbc is None:
+        return _db_err_snapshot("缺少豆包模块")
+    try:
+        snap = dbc.db_snapshot(do_checkin=do_checkin, log=log)
+    except Exception as e:
+        log("豆包签到异常: %s: %s" % (type(e).__name__, str(e)[:160]))
+        return _db_err_snapshot("豆包签到异常")
+    return snap
+
+
+class DbWorker:
+    """Serialises DoubaoWork check-in snapshots; runs headless browser off the UI loop."""
+
+    def __init__(self, link, enabled=True):
+        self.link = link
+        self.enabled = enabled
+        self._busy = threading.Lock()
+        self.last = None
+        self.on_result = None
+
+    def request(self, auto_checkin=True):
+        if not self.enabled:
+            return
+        if not self._busy.acquire(blocking=False):
+            return
+        t = threading.Thread(target=self._run, args=(auto_checkin,), daemon=True)
+        t.start()
+
+    def _run(self, auto_checkin):
+        try:
+            try:
+                self.link.send_line("DB_BUSY")
+            except Exception:
+                pass
+            try:
+                snap = db_snapshot(do_checkin=auto_checkin)
+            except Exception as e:
+                snap = _db_err_snapshot((str(e) or "查询失败")[:16])
+                log("豆包签到查询失败: %s" % e)
+            self.last = snap
+            if self.on_result is not None:
+                try:
+                    self.on_result(snap)
+                except Exception:
+                    pass
+            try:
+                self.link.send_line("DB " + json.dumps(snap, ensure_ascii=False, separators=(",", ":")))
+            except Exception:
+                pass
+            if snap.get("valid"):
+                log("豆包工作: %s | 累计 %d 点 | 每日 +%d"
+                    % (snap["status"], snap["earned"], snap["daily"]))
+        finally:
+            self._busy.release()
+
+
+# --------------------------------------------------------------------------
 # speech recognition (sherpa-onnx offline, local model in pc/models)
 # --------------------------------------------------------------------------
 class VoiceError(RuntimeError):
@@ -1498,6 +1587,8 @@ class Link:
             self.on_event("voice_cancel", None)
         elif line == "WB_REQ":
             self.on_event("wb_req", None)
+        elif line == "DB_REQ":
+            self.on_event("db_req", None)
         elif line.startswith("PONG"):
             self._pong = line
             self.info = parse_kv(line, "PONG")
@@ -1792,6 +1883,11 @@ def cmd_wb_test(args):
     print(json.dumps(snap, ensure_ascii=False, indent=2))
 
 
+def cmd_db_test(args):
+    snap = db_snapshot(do_checkin=not args.no_checkin)
+    print(json.dumps(snap, ensure_ascii=False, indent=2))
+
+
 def cmd_say(args):
     try:
         inject_to_workbuddy(args.say, auto_send=not args.no_send)
@@ -1835,6 +1931,7 @@ def cmd_monitor(args):
           % (sampler.host, (sampler.gpu.name if sampler.gpu.ok else "N/A"), port_label, args.interval))
     print("按 Ctrl+C 退出。")
     wb_worker = WbWorker(link, enabled=not args.no_wb)
+    db_worker = DbWorker(link, enabled=not args.no_db)
     asr = AsrEngine()
     voice = VoiceWorker(link, asr, auto_send=not args.no_send)
 
@@ -1847,6 +1944,7 @@ def cmd_monitor(args):
     last_err_print = 0.0
     samples = 0
     last_wb = 0.0
+    last_db = 0.0
     snap_at = (time.time() + args.snap_after) if args.snap else None
     voice_notes = 0
     try:
@@ -1876,6 +1974,8 @@ def cmd_monitor(args):
                     break
                 if ev == "wb_req":
                     wb_worker.request(auto_checkin=not args.no_checkin)
+                elif ev == "db_req":
+                    db_worker.request(auto_checkin=not args.no_checkin)
                 elif ev == "voice_end":
                     if not args.no_voice:
                         voice.submit(pl)
@@ -1898,6 +1998,10 @@ def cmd_monitor(args):
                 if (not args.no_wb) and samples and time.time() - last_wb >= args.wb_refresh:
                     last_wb = time.time()
                     wb_worker.request(auto_checkin=not args.no_checkin)
+                # periodic DoubaoWork check-in refresh
+                if (not args.no_db) and samples and time.time() - last_db >= args.db_refresh:
+                    last_db = time.time()
+                    db_worker.request(auto_checkin=not args.no_checkin)
 
                 if snap_at is not None and time.time() >= snap_at and samples >= 3:
                     if not args.quiet:
@@ -1941,6 +2045,7 @@ def main():
     ap.add_argument("--list", action="store_true", help="列出 ESP32-S3 串口")
     ap.add_argument("--quiet", action="store_true", help="不打印实时状态行")
     ap.add_argument("--wb-test", action="store_true", help="查询 WorkBuddy 积分/签到并打印 JSON 后退出")
+    ap.add_argument("--db-test", action="store_true", help="查询豆包工作签到并打印 JSON 后退出")
     ap.add_argument("--no-checkin", action="store_true", help="只查询，不自动执行每日签到")
     ap.add_argument("--say", metavar="TEXT", help="测试：把一段文字注入 WorkBuddy 聊天框并发送")
     ap.add_argument("--no-send", action="store_true", help="与 --say/语音配合：只粘贴不按回车发送")
@@ -1948,6 +2053,8 @@ def main():
     ap.add_argument("--no-voice", action="store_true", help="禁用语音识别/注入")
     ap.add_argument("--no-wb", action="store_true", help="禁用 WorkBuddy 积分查询与签到")
     ap.add_argument("--wb-refresh", type=float, default=300.0, help="积分自动刷新间隔秒，默认 300")
+    ap.add_argument("--no-db", action="store_true", help="禁用豆包工作签到查询与自动签到")
+    ap.add_argument("--db-refresh", type=float, default=300.0, help="豆包签到自动刷新间隔秒，默认 300")
     args = ap.parse_args()
 
     if args.list:
@@ -1960,6 +2067,8 @@ def main():
         cmd_screenshot(args)
     elif args.wb_test:
         cmd_wb_test(args)
+    elif args.db_test:
+        cmd_db_test(args)
     elif args.say:
         cmd_say(args)
     elif args.asr_test:

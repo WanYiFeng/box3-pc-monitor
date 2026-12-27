@@ -20,7 +20,8 @@ datas = [
 ]
 binaries = []
 hidden = [
-    "pcmon", "desktop", "box3_ble", "screen_schedule", "updater", "esptool",
+    "pcmon", "doubao_checkin", "desktop", "box3_ble", "screen_schedule", "updater",
+    "cryptography", "esptool",
     "serial", "serial.tools", "serial.tools.list_ports",
     "psutil", "numpy", "winreg",
     "win32gui", "win32con", "win32api", "win32file", "win32process",

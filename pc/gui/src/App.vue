@@ -1,31 +1,51 @@
 <script setup>
-import { computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, watch, ref } from 'vue'
 import { state, actions, startPolling, stopPolling, toast, run } from './store'
 import OverviewTab from './components/OverviewTab.vue'
 import WifiTab from './components/WifiTab.vue'
 import MonitorTab from './components/MonitorTab.vue'
 import VoiceTab from './components/VoiceTab.vue'
 import WbTab from './components/WbTab.vue'
+import DbTab from './components/DbTab.vue'
 import ScreenTab from './components/ScreenTab.vue'
 import UpdateTab from './components/UpdateTab.vue'
 import FirmwareTab from './components/FirmwareTab.vue'
 import LogPanel from './components/LogPanel.vue'
 
-const tabs = [
+// 控制台侧边栏页签（可编排：顺序 + 显示/隐藏，设置保存在后端 settings.tab_order / tab_hidden）
+const ALL_TABS = [
   { id: 'overview', label: '设备概览' },
   { id: 'wifi', label: '无线网络' },
   { id: 'monitor', label: '电脑监控' },
   { id: 'voice', label: '语音助手' },
-  { id: 'wb', label: '积分签到' },
+  { id: 'wb', label: '签腾讯' },
+  { id: 'db', label: '豆包签到' },
   { id: 'screen', label: '息屏设置' },
   { id: 'update', label: '版本更新' },
   { id: 'firmware', label: '固件与烧录' }
 ]
-const tabIds = tabs.map((t) => t.id)
+const DEFAULT_IDS = ALL_TABS.map((t) => t.id)
+const tabById = Object.fromEntries(ALL_TABS.map((t) => [t.id, t]))
+
+const snapForTabs = computed(() => state.snapshot?.settings || null)
+const tabs = computed(() => {
+  const s = snapForTabs.value || {}
+  const order = Array.isArray(s.tab_order) && s.tab_order.length ? s.tab_order : DEFAULT_IDS
+  const hidden = new Set(Array.isArray(s.tab_hidden) ? s.tab_hidden : [])
+  const list = []
+  for (const id of order) {
+    const t = tabById[id]
+    if (t && !hidden.has(id)) list.push(t)
+  }
+  for (const t of ALL_TABS) {
+    if (!order.includes(t.id) && !hidden.has(t.id)) list.push(t)
+  }
+  return list.length ? list : [tabById.overview]
+})
 
 function tabFromHash() {
   const h = location.hash.replace(/^#\/?/, '')
-  return tabIds.includes(h) ? h : null
+  return DEFAULT_IDS.includes(h) ? h : null
 }
 
 const initialTab = tabFromHash()
@@ -37,9 +57,79 @@ watch(() => state.tab, (t) => {
   }
 })
 
+// 当前页签被隐藏 / 不再可见时自动跳到第一个可见页签
+watch([() => state.tab, tabs], () => {
+  const list = tabs.value
+  if (list.length && !list.some((t) => t.id === state.tab)) {
+    state.tab = list[0].id
+  }
+}, { immediate: true })
+
 function onHashChange() {
   const t = tabFromHash()
   if (t && t !== state.tab) state.tab = t
+}
+
+// ---------------- 页签编排 ----------------
+const layoutOpen = ref(false)
+const draft = ref([])
+const savingLayout = ref(false)
+
+function openLayout() {
+  const s = state.snapshot?.settings || {}
+  const order = Array.isArray(s.tab_order) && s.tab_order.length ? s.tab_order : DEFAULT_IDS
+  const hidden = new Set(Array.isArray(s.tab_hidden) ? s.tab_hidden : [])
+  const rows = []
+  for (const id of order) {
+    if (tabById[id]) rows.push({ id, label: tabById[id].label, hidden: hidden.has(id) })
+  }
+  for (const t of ALL_TABS) {
+    if (!rows.some((r) => r.id === t.id)) rows.push({ id: t.id, label: t.label, hidden: hidden.has(t.id) })
+  }
+  draft.value = rows
+  layoutOpen.value = true
+}
+
+function closeLayout() {
+  if (savingLayout.value) return
+  layoutOpen.value = false
+}
+
+function moveTab(i, d) {
+  const j = i + d
+  if (j < 0 || j >= draft.value.length) return
+  const arr = draft.value.slice()
+  const [it] = arr.splice(i, 1)
+  arr.splice(j, 0, it)
+  draft.value = arr
+}
+
+function resetLayout() {
+  draft.value = ALL_TABS.map((t) => ({ id: t.id, label: t.label, hidden: false }))
+}
+
+const visibleDraft = computed(() => draft.value.filter((t) => !t.hidden).length)
+
+async function saveLayout() {
+  if (!visibleDraft.value) {
+    toast('至少保留一个显示的页签', 'error')
+    return
+  }
+  const order = draft.value.map((t) => t.id)
+  const hidden = draft.value.filter((t) => t.hidden).map((t) => t.id)
+  savingLayout.value = true
+  try {
+    const res = await actions.saveSettings({ tab_order: order, tab_hidden: hidden })
+    if (state.snapshot && res?.settings) {
+      state.snapshot = { ...state.snapshot, settings: res.settings }
+    }
+    toast('页签编排已保存', 'ok')
+    layoutOpen.value = false
+  } catch (e) {
+    toast(e.message || '保存失败', 'error')
+  } finally {
+    savingLayout.value = false
+  }
 }
 
 const snap = computed(() => state.snapshot)
@@ -139,6 +229,13 @@ function badge(id) {
     if (w.today) return { text: '已签', cls: 'ok' }
     return { text: '待签', cls: 'warn' }
   }
+  if (id === 'db') {
+    const d = snap.value?.db
+    if (!d) return null
+    if (d.today) return { text: '已签', cls: 'ok' }
+    if (!d.valid && !d.ok) return { text: '异常', cls: 'warn' }
+    return { text: '待签', cls: 'warn' }
+  }
   if (id === 'screen') {
     const s = snap.value?.screen
     if (!s || !s.enabled) return null
@@ -204,7 +301,13 @@ function switchTab(id) {
 
     <div class="body">
       <aside class="sidebar">
-        <div class="nav-label">控制台</div>
+        <div class="nav-label nav-label-row">
+          <span>控制台</span>
+          <button class="nav-edit-btn" title="页签编排：自定义显示哪些页签与顺序" @click="openLayout">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></svg>
+            <span>编排</span>
+          </button>
+        </div>
         <button
           v-for="t in tabs"
           :key="t.id"
@@ -218,6 +321,7 @@ function switchTab(id) {
           <svg v-else-if="t.id === 'monitor'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l4.5-5 4 3.2L15.5 9 21 13"/><path d="M3 4v16h18"/></svg>
           <svg v-else-if="t.id === 'voice'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>
           <svg v-else-if="t.id === 'wb'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.6 6.1.8-4.5 4.2 1.2 6L12 16.8 6.6 19.6l1.2-6L3.3 9.4l6.1-.8L12 3Z"/></svg>
+          <svg v-else-if="t.id === 'db'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H12l-4.5 3.6V16H6.5A2.5 2.5 0 0 1 4 13.5Z"/><path d="M8.5 8.5h7M8.5 11.5h4.5"/></svg>
           <svg v-else-if="t.id === 'screen'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"/></svg>
           <svg v-else-if="t.id === 'update'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="m7.5 10 4.5 4.5L16.5 10"/><path d="M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V17"/></svg>
           <svg v-else width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>
@@ -245,9 +349,9 @@ function switchTab(id) {
 
         <div class="sidebar-foot">
           <b>快捷键说明</b><br />
-          K2 电脑监控 · K1 语音助手<br />
-          K0 积分签到 · RES 硬件复位<br />
-          触摸可点击页签或左右滑动切换
+          K0 下一屏 · K2 上一屏<br />
+          K1 语音助手 · 设备 6 页<br />
+          触摸可点页签或滑动切换
         </div>
       </aside>
 
@@ -277,6 +381,7 @@ function switchTab(id) {
             <MonitorTab v-else-if="state.tab === 'monitor'" class="tab-enter" />
             <VoiceTab v-else-if="state.tab === 'voice'" class="tab-enter" />
             <WbTab v-else-if="state.tab === 'wb'" class="tab-enter" />
+            <DbTab v-else-if="state.tab === 'db'" class="tab-enter" />
             <ScreenTab v-else-if="state.tab === 'screen'" class="tab-enter" />
             <UpdateTab v-else-if="state.tab === 'update'" class="tab-enter" />
             <FirmwareTab v-else-if="state.tab === 'firmware'" class="tab-enter" />
@@ -285,6 +390,41 @@ function switchTab(id) {
         <LogPanel />
       </main>
     </div>
+
+    <!-- 页签编排弹窗 -->
+    <transition name="toast">
+      <div v-if="layoutOpen" class="tab-edit-mask" @click.self="closeLayout">
+        <div class="tab-edit">
+          <div class="card-head">
+            <div class="card-title">页签编排</div>
+            <div class="spacer"></div>
+            <button class="btn ghost sm" :disabled="savingLayout" @click="closeLayout">关闭</button>
+          </div>
+          <div class="tab-edit-sub">自定义控制台侧边栏显示哪些页签以及它们的上下顺序；保存后立即生效并持久保存（重启控制台后仍保留）。</div>
+          <div class="tab-edit-list">
+            <div v-for="(t, i) in draft" :key="t.id" class="tab-edit-row" :class="{ off: t.hidden }">
+              <button class="tab-edit-eye" :title="t.hidden ? '点击显示该页签' : '点击隐藏该页签'" @click="t.hidden = !t.hidden">
+                <svg v-if="!t.hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 6.1A9.6 9.6 0 0 1 12 6c6 0 9.5 6 9.5 6a15.7 15.7 0 0 1-3.2 3.9M6.5 7.4A15.5 15.5 0 0 0 2.5 12S6 18 12 18c1.5 0 2.9-.4 4.1-.9"/></svg>
+              </button>
+              <span class="tab-edit-name">{{ t.label }}</span>
+              <span class="tab-edit-state" :class="{ off: t.hidden }">{{ t.hidden ? '已隐藏' : '显示' }}</span>
+              <div class="spacer"></div>
+              <button class="btn ghost sm" :disabled="i === 0" @click="moveTab(i, -1)">上移</button>
+              <button class="btn ghost sm" :disabled="i === draft.length - 1" @click="moveTab(i, 1)">下移</button>
+            </div>
+          </div>
+          <div class="row mt-16">
+            <button class="btn primary" :disabled="savingLayout" @click="saveLayout">
+              <span v-if="savingLayout" class="spinner"></span>保存编排
+            </button>
+            <button class="btn" :disabled="savingLayout" @click="resetLayout">恢复默认</button>
+            <div class="spacer"></div>
+            <span class="tab-edit-sub" style="margin: 0">当前显示 {{ visibleDraft }} / {{ draft.length }} 个页签</span>
+          </div>
+        </div>
+      </div>
+    </transition>
 
     <transition name="toast">
       <div v-if="state.toast" class="toast" :class="state.toast.kind">{{ state.toast.text }}</div>

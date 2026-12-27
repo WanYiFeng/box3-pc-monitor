@@ -35,10 +35,12 @@ pc/gui/release/
 # ---------------------------------------------------------------------------
 pc/.cache/
 pc/recordings/
+pc/hub.port
 # runtime config / auto-fetched holiday calendar (source-run mode)
 pc/screen_schedule.json
 pc/holiday_cn_cache.json
 pc/update_config.json
+pc/tab_layout.json
 pc/update/
 pc/firmware/
 *.log

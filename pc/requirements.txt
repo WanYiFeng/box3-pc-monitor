@@ -8,3 +8,4 @@ pywin32>=306           # 把识别出的文字注入 WorkBuddy 桌面端
 bleak>=0.22            # 可选：电脑蓝牙 BLE 配网（控制台「无线网络」页 / box3_ble.py）
 pystray>=0.19          # Windows 系统托盘小图标与右键菜单（pc/desktop.py）
 esptool>=4.8,<5        # 独立 EXE 内置的固件烧录工具（无 ESP-IDF 环境也能刷写）
+cryptography>=41       # 豆包签到：解密豆包工作客户端 Cookie（AES-256-GCM）

@@ -45,16 +45,18 @@ typedef struct {
     uint32_t seq;               /* increments on every received packet */
 } ui_stats_t;
 
-/* pages in swipe order: monitor -> voice -> wb -> wifi -> disk -> monitor.
+/* pages in swipe order: monitor -> voice -> wb -> db -> wifi -> disk -> monitor.
  * UI_PAGE_DISK (4) is the "negative one screen": sitting to the LEFT of 电脑监控,
- * swipe right on the monitor page (or tap the leftmost top tab) to reach it. */
+ * swipe right on the monitor page (or tap the leftmost top tab) to reach it.
+ * UI_PAGE_DB (5) is 豆包签到, shown right after 签腾讯 (wb) on the screen. */
 typedef enum {
     UI_PAGE_MONITOR = 0,
     UI_PAGE_VOICE = 1,
     UI_PAGE_WB = 2,
     UI_PAGE_WIFI = 3,
     UI_PAGE_DISK = 4,
-    UI_PAGE_COUNT = 5,
+    UI_PAGE_DB = 5,
+    UI_PAGE_COUNT = 6,
 } ui_page_t;
 
 typedef enum {
@@ -70,6 +72,7 @@ typedef enum {
     UI_ACT_NONE = 0,
     UI_ACT_TOGGLE_VOICE,
     UI_ACT_WB_REFRESH,
+    UI_ACT_DB_REFRESH,
     UI_ACT_WIFI_OPEN,        /* tap on the waiting screen */
     UI_ACT_WIFI_SCAN,        /* refresh AP list */
     UI_ACT_WIFI_CONNECT,     /* password confirmed -> read ui_wifi_creds() */
@@ -92,6 +95,18 @@ typedef struct {
     char  upd[12];          /* "HH:MM:SS" of last update */
 } ui_wb_t;
 
+typedef struct {
+    bool  valid;            /* at least one DoubaoWork snapshot received */
+    bool  ok;               /* last query/check-in succeeded */
+    bool  loading;          /* query in flight */
+    int   daily;            /* today's reward (credits) */
+    int   earned;           /* cumulative credits earned */
+    bool  today;            /* already checked in today */
+    bool  checked_now;      /* this refresh performed a check-in */
+    char  status[64];       /* status line, UTF-8 Chinese */
+    char  upd[12];          /* "HH:MM:SS" of last update */
+} ui_db_t;
+
 /* fb and shadow must both hold UI_W*UI_H uint16_t pixels (RGB565) */
 void ui_init(uint16_t *fb, uint16_t *shadow);
 /* switch the framebuffer ui_frame() draws into (double-buffered async flush) */
@@ -106,6 +121,8 @@ ui_action_t ui_tap(int x, int y);
 
 void ui_set_wb(const ui_wb_t *wb);
 void ui_set_wb_loading(bool loading);
+void ui_set_db(const ui_db_t *db);
+void ui_set_db_loading(bool loading);
 void ui_set_voice(ui_voice_state_t st, const char *text, int seconds);
 void ui_set_voice_level(float rms);
 void ui_set_mic_ok(bool ok);

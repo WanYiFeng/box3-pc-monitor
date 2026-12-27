@@ -1,4 +1,4 @@
-# BOX3 桌面助手 — 电脑监控 / 语音助手 / 积分签到 / 无线配网
+# BOX3 桌面助手 — 电脑监控 / 语音助手 / 签腾讯 · 豆包签到 / 无线配网
 
 把**正点原子 DNESP32S3 BOX3**（ESP32-S3R8 + 2.4 寸 320×240 触控屏 + 板载麦克风 + 3 个用户键 + WiFi / BLE）变成一个中文桌面小终端，并配套一个基于 **Vue 3 + Vite + Electron** 的跨平台电脑控制台。
 
@@ -18,15 +18,16 @@
 - **非官方声明**：本项目是个人开源项目，与 WorkBuddy 官方无关；涉及 WorkBuddy 的积分 / 签到 / 语音注入均通过本机已登录的桌面客户端完成，所用接口并非官方公开 API，客户端升级后可能失效或需要自行调整 `pc/wb_oracle/main.js`。相关名称与商标归其权利人所有。
 - **第三方**：内置离线语音模型、ESP-IDF、Vue/Electron、sherpa-onnx、esptool 等各自遵守原许可证，见文末「第三方组件与致谢」。
 
-设备端（全中文 UI，当前固件版本 **v1.5.17**）：
+设备端（全中文 UI，当前固件版本 **v1.5.18**）：
 
 0. **硬盘（负一屏）**：位于电脑监控**左侧**，在电脑监控页**向右滑**（或点顶栏最左的粉色小条）即可进入。**每屏显示 5 块硬盘**。每行卡片高 39 px：左侧两行是**大号字**的「卷名 + 使用率」（17 px，≥75% 琥珀、≥90% 红色）和已用/总容量（13 px）；右侧在卡片高度方向居中显示实时**读取 / 写入速度**（`读` 绿、`写` 粉，速度数值 17 px 大号数字 + 紧凑单位）。卡片底色随占用比例向右填充。硬盘超过 5 块时**上下滑动翻页**（标题显示 `硬盘 1/2`，右侧滚动条指示位置）。
 1. **电脑监控**：顶部显示下载 / 上传网速，下方四张卡片显示处理器、显卡、内存、显存占用；右上角以三个图标显示 WiFi / 串口 / 服务状态。
 2. **语音助手**：任意页面按 K1 会自动切到语音助手并开始说话（在语音页也可点屏幕），再按一次结束；板载麦克风录音经 USB / WiFi 流回电脑，离线语音识别后**自动输入并发送到 WorkBuddy 当前会话**（不会新开对话），屏幕实时显示状态、音量柱与识别字幕。单次录音最长 **60 秒**自动结束；**录音过程中切到其他页面会直接作废本次录音**（不会识别、不会发送）。
-3. **积分签到**：进入积分页或点“同步”查询 WorkBuddy 积分，并**自动完成每日签到**（幂等），剩余积分、连续签到、今日奖励直接上屏。
-4. **无线网络**（第 5 个页签）：扫描周边 2.4G WiFi、屏幕键盘输入密码、连接进度与失败原因、忘记已保存网络；首次未配网开机会自动进入此页。
+3. **签腾讯**（第 4 个页签，原「积分签到」）：进入该页或点“同步”查询 WorkBuddy 积分，并**自动完成每日签到**（幂等），剩余积分、连续签到、今日奖励直接上屏。
+4. **豆包签到**（第 5 个页签，v1.5.18 新增）：显示豆包工作（DoubaoWork）客户端的**累计获得额度**与**每日签到**（+200 额度，每周一翻倍）状态；连上电脑、定时（默认 5 分钟）或进入该页/点“同步”时**全静默自动检查并签到**（直接复用本机已登录的豆包工作客户端登录态，不弹窗口、不抢焦点、不改动客户端）。详见下文[豆包签到](#豆包签到豆包工作)。
+5. **无线网络**（第 6 个页签）：扫描周边 2.4G WiFi、屏幕键盘输入密码、连接进度与失败原因、忘记已保存网络；首次未配网开机会自动进入此页。
 
-支持**左右滑动屏幕切换页面**（环形顺序：电脑监控 → 语音助手 → 积分签到 → 无线网络 → 硬盘 → 电脑监控，即电脑监控向右滑 = 负一屏「硬盘」），也可以点击顶栏**五色小条**（硬盘粉 / 监控青 / 语音紫 / 积分绿 / 网络琥珀）或按 K2（上一页）/ K0（下一页）翻页；K1 为语音录音键。
+支持**左右滑动屏幕切换页面**（环形顺序：电脑监控 → 语音助手 → 签腾讯 → 豆包签到 → 无线网络 → 硬盘 → 电脑监控，即电脑监控向右滑 = 负一屏「硬盘」），也可以点击顶栏**六色小条**（硬盘粉 / 监控青 / 语音紫 / 签腾讯绿 / 豆包蓝 / 网络琥珀）或按 K2（上一页）/ K0（下一页）翻页；K1 为语音录音键。
 
 顶栏右上角用**三个图标**显示三条**互相独立**的链路（不再合成一个“已连接”），从左到右依次为：
 - **WiFi（扇形信号图标）**：绿 = 已连路由器；琥珀 = 连接中；红 = 连接失败；灰 = 未配置/未联网。
@@ -45,9 +46,11 @@
 | --- | --- | --- | --- |
 | ![已输入](screenshots/16_wifi_kbd_filled.png) | ![连接中](screenshots/17_wifi_connecting.png) | ![已连接](screenshots/18_wifi_connected.png) | ![失败](screenshots/19_wifi_fail.png) |
 
-| 语音助手 | 积分签到 | 等待连接（旧版串口） |
+| 语音助手 | 签腾讯（原积分签到） | 等待连接（旧版串口） |
 | --- | --- | --- |
-| ![语音](screenshots/03_voice.png) | ![积分](screenshots/06_workbuddy.png) | ![等待](screenshots/01_wait.png) |
+| ![语音](screenshots/03_voice.png) | ![签腾讯](screenshots/06_workbuddy.png) | ![等待](screenshots/01_wait.png) |
+
+> 新增的「豆包签到」页（`UI_PAGE_DB = 5`，顶栏第 5 段蓝色小条）为 320×240 自绘：顶部大卡「累计获得额度 N 点」+ 右上「每日签到 +200 额度（每周一翻倍）」，下方「今日签到」卡（刚刚签到 / 已签到 · 明日可再签 / 待签到 · 将自动签到）+ 右侧 `+200`，底部状态行 + 上次同步时间 + 蓝色「同步」按钮；未查询时显示转圈与「正在查询豆包额度」，无客户端时提示「暂无豆包数据」。其截图待真机烧录 v1.5.18 后补拍（控制台侧「豆包签到」页见下文截图说明）。
 
 **负一屏「硬盘」**（电脑监控左侧，每屏 5 块；超过 5 块上下滑动翻页）：
 
@@ -67,21 +70,23 @@
 
 ![控制台概览](screenshots/22_pc_overview_wifi.png)
 
-| 无线网络 / 蓝牙配网（含设备与 AP 列表） | 固件与烧录（WiFi 连接时） | 电脑监控 | 语音助手 | 积分签到 |
+| 无线网络 / 蓝牙配网（含设备与 AP 列表） | 固件与烧录（WiFi 连接时） | 电脑监控 | 语音助手 | 签腾讯（原积分签到） |
 | --- | --- | --- | --- | --- |
-| ![控制台无线网络](screenshots/21_pc_wifi.png) | ![控制台固件](screenshots/23_pc_firmware_wifi.png) | ![控制台监控](screenshots/08_pc_monitor.png) | ![控制台语音](screenshots/09_pc_voice.png) | ![控制台积分](screenshots/10_pc_wb.png) |
+| ![控制台无线网络](screenshots/21_pc_wifi.png) | ![控制台固件](screenshots/23_pc_firmware_wifi.png) | ![控制台监控](screenshots/08_pc_monitor.png) | ![控制台语音](screenshots/09_pc_voice.png) | ![控制台签腾讯](screenshots/10_pc_wb.png) |
 
-| 息屏设置（时间段 / 星期 / 节假日） | 版本更新（自动更新） |
-| --- | --- |
-| ![息屏设置](screenshots/37_pc_screen.png) | ![版本更新](screenshots/38_pc_update.png) |
+| 息屏设置（时间段 / 星期 / 节假日） | 版本更新（自动更新） | 豆包签到（v1.5.5 新增） | 页签编排弹窗（v1.5.5 新增） |
+| --- | --- | --- | --- |
+| ![息屏设置](screenshots/37_pc_screen.png) | ![版本更新](screenshots/38_pc_update.png) | ![控制台豆包签到](screenshots/39_pc_db.png) | ![控制台页签编排](screenshots/40_pc_tabs.png) |
 
 控制台由 **`pc/box3_hub_gui.py`（本地 Python 服务）+ `pc/gui/`（Vue 3 单页应用）** 组成，可用 **Electron 原生窗口**（`npm run desktop`）或 **Chrome / Edge 应用窗口**（`python pc/box3_hub_gui.py`）运行，不依赖 Qt：
 
-- **设备概览**：实时镜像设备屏幕（可关闭自动刷新 / 立即截图 / 保存 PNG）、一键切换五页（**硬盘** / 电脑监控 / 语音助手 / 积分签到 / 无线网络）、远程模拟 K2 / K1 / K0 按键、连接方式选择、固件版本 / 编译时间 / ESP-IDF、硬件自检（屏幕 / 内存分配 / 麦克风 / 音频编解码 / 堆 / PSRAM）、按键与触摸说明、**桌面与开机自启**卡片（开机自启开关、托盘状态、启动命令；v1.5.2 起登录自启完全静默不弹窗）。
+- **设备概览**：实时镜像设备屏幕（可关闭自动刷新 / 立即截图 / 保存 PNG）、一键切换六页（**硬盘** / 电脑监控 / 语音助手 / 签腾讯 / 豆包签到 / 无线网络）、远程模拟 K2 / K1 / K0 按键、连接方式选择、固件版本 / 编译时间 / ESP-IDF、硬件自检（屏幕 / 内存分配 / 麦克风 / 音频编解码 / 堆 / PSRAM）、按键与触摸说明、**桌面与开机自启**卡片（开机自启开关、托盘状态、启动命令；v1.5.2 起登录自启完全静默不弹窗）。
 - **无线网络**（v1.1.0 新增）：设备 WiFi 状态卡（SSID / IP / 信号 / 传输链路 / 热点数 / 已保存凭据 / 蓝牙广播名 / 设备屏幕提示）、连接方式切换（**自动 / 仅 WiFi / 仅 USB 串口**）、让设备重新扫描、忘记已保存网络、设备端配网 4 步图解、**蓝牙配网**向导（扫描 BLE 设备 → 读取设备周边 WiFi → 填写 SSID/密码 → 五阶段进度与结果）、**局域网设备发现**（UDP 广播发现 + 一键经 WiFi 连接）、BLE 配网协议 UUID 速查。
 - **电脑监控**：开关监控推送、调整采样间隔（0.2–5 s），实时显示 CPU / GPU / 内存 / 显存 / 下载 / 上传六张指标卡，下方新增**硬盘卡片**（每块卷的占用率、已用/总容量、读取/写入速度，与设备负一屏同源）与数据来源。
 - **语音助手**：语音状态机（待机 / 正在聆听 / 正在识别 / 正在发送 / 已发送 / 处理失败）、最近识别文字、离线模型状态、最近录音在线播放、打开录音目录，以及“文字测试 / 直接发送到 WorkBuddy”。
-- **积分签到**：剩余积分 / 总额进度、连续签到 / 累计签到 / 本期已得 / 每日奖励、今日签到状态、刷新并签到 / 仅刷新、自动签到与定时刷新开关、**登录信息**卡片（当前账号、登录有效期与剩余天数、登录信息更新时间、更新登录信息按钮、自动更新登录信息开关）、登录态说明。
+- **签腾讯**（原「积分签到」，v1.5.5 改名）：剩余积分 / 总额进度、连续签到 / 累计签到 / 本期已得 / 每日奖励、今日签到状态、刷新并签到 / 仅刷新、自动签到与定时刷新开关、**登录信息**卡片（当前账号、登录有效期与剩余天数、登录信息更新时间、更新登录信息按钮、自动更新登录信息开关）、登录态说明。WorkBuddy 链路本身未改动。
+- **豆包签到**（v1.5.5 新增）：**豆包工作（DoubaoWork）** 的累计获得额度 / 每日奖励 / 今日签到状态（刚刚签到 / 已签到 / 待签到）/ 最近同步时间；「刷新额度并签到」「仅刷新状态」按钮；自动化设置（`auto_db_checkin` 自动签到、`auto_db` 定时检查、`db_refresh` 刷新间隔 30–3600 秒，默认 300 秒）；运行环境卡片（客户端是否安装/运行、无头浏览器路径、客户端数据目录）。**自动**：设备连上电脑（USB/WiFi 连接建立）、后台定时到期、设备端进入豆包页或点「同步」/ 按 K0 翻到该页、控制台点刷新时都会静默检查，今日未签即自动签到（不弹窗、不抢焦点、不关闭或改动用户正在用的豆包工作客户端）。
+- **页签编排**（v1.5.5 新增）：侧边栏「页签」旁新增 **「编排」** 按钮，打开弹窗后可对控制台 9 个页签（设备概览 / 无线网络 / 电脑监控 / 语音助手 / 签腾讯 / 豆包签到 / 息屏设置 / 版本更新 / 固件与烧录）**逐个设置显示或隐藏、上移 / 下移调整顺序**，支持「恢复默认」「保存编排」；至少保留一个可见页签，隐藏当前所在页签时自动跳到首个可见页签。编排结果通过 `POST /api/settings {tab_order, tab_hidden}` 保存到 `%LOCALAPPDATA%\BOX3Console\tab_layout.json`（源码模式 `pc/tab_layout.json`），重启后保持。
 - **固件与烧录**：本地源码版本 vs 设备当前版本比对、构建产物信息、ESP-IDF 环境检测；支持 **编译并烧录**、**仅烧录现有构建**、**仅编译**，也支持上传自定义 `.bin`（0x0 合并固件或 0x10000 仅应用固件）烧录；烧录日志实时滚动，完成后自动重连设备并刷新版本。**烧录始终走 USB 串口**，即使当前监控链路是 WiFi。
 - **息屏设置**（v1.4.0 新增）：时间段 / 星期周期 / 中国法定节假日调度，见下文[息屏设置](#息屏设置时间段--星期周期--中国节假日)。
 - **版本更新**（v1.5.0 新增）：检查 GitHub Releases 新版本、下载并校验后原地更新控制台并重启、随后提示下载并烧录设备固件，见下文[自动更新](#自动更新版本更新页--github-releases)。
@@ -276,7 +281,7 @@ python pc\box3_ble.py forget                     # 清除设备已保存的 WiFi
 
 ### 前端开发与跨平台说明
 
-- 前端位于 `pc/gui/`：Vue 3 `<script setup>` 单页应用，无路由依赖（`#overview` / `#wifi` / `#monitor` / `#voice` / `#wb` / `#screen` / `#update` / `#firmware` 可直接定位页签），Vite 构建。
+- 前端位于 `pc/gui/`：Vue 3 `<script setup>` 单页应用，无路由依赖（`#overview` / `#wifi` / `#monitor` / `#voice` / `#wb` / `#db` / `#screen` / `#update` / `#firmware` 可直接定位页签），Vite 构建。侧边栏页签的显示与顺序由控制台设置 `tab_order` / `tab_hidden` 决定（默认全部显示、按上述顺序），可在界面「编排」弹窗中自定义。
 - 开发模式：`cd pc\gui && npm run dev`，另开终端 `python pc\box3_hub_gui.py --dev --no-browser`（后端会把根路径重定向到 Vite 5173 并代理 `/api`）。
 - 后端是纯标准库 HTTP 服务（`ThreadingHTTPServer`），除 Windows 专用的语音窗口注入（pywin32）与 WorkBuddy 客户端路径外，串口、WiFi TCP/UDP、BLE（bleak）、资源采集、离线识别、HTTP 接口均为跨平台 Python 实现；Electron 外壳支持 Windows / macOS / Linux（`pc/start_hub_gui.sh` 为非 Windows 启动脚本）。
 - 环境变量：`BOX3_PYTHON` 指定 Electron 启动后台用的 Python；`BOX3_IDF_PROFILE` 指定 ESP-IDF 的 PowerShell 配置；`BOX3_BROWSER` 指定浏览器路径。
@@ -285,16 +290,16 @@ python pc\box3_ble.py forget                     # 清除设备已保存的 WiFi
 
 | 按键 / 操作 | 功能 |
 | --- | --- |
-| **K2**（AW9523B `P0_1`） | **上一页**（向左翻一页，环形：电脑监控 → 硬盘 → 无线网络 → 积分签到 → 语音助手 → 电脑监控） |
+| **K2**（AW9523B `P0_1`） | **上一页**（向左翻一页，环形：电脑监控 → 硬盘 → 无线网络 → 豆包签到 → 签腾讯 → 语音助手 → 电脑监控） |
 | **K1**（AW9523B `P0_0`） | **语音录音键**：不在语音助手页时按一下 = 自动跳到语音助手并开始录音；在语音助手页按一下开始录音、再按一下结束并识别发送（识别中按下仅切回语音页；最长 60 s 自动结束；录音中翻到其他页面会作废本次录音） |
-| **K0**（GPIO0 / BOOT 键） | **下一页**（向右翻一页，环形：电脑监控 → 语音助手 → 积分签到 → 无线网络 → 硬盘 → 电脑监控，与 K2 相反） |
+| **K0**（GPIO0 / BOOT 键） | **下一页**（向右翻一页，环形：电脑监控 → 语音助手 → 签腾讯 → 豆包签到 → 无线网络 → 硬盘 → 电脑监控，与 K2 相反） |
 | **RES** | **硬件复位键（初始化 / 复位引脚，直接接芯片复位脚）**，软件无法拦截也不可自定义功能，保持预留、不占用 GPIO |
-| **触摸 - 左右滑动** | 在屏幕任意位置向左滑 = 下一页，向右滑 = 上一页，五页环形切换（电脑监控 → 语音助手 → 积分签到 → 无线网络 → 硬盘 → 电脑监控；在电脑监控页向右滑即进入左侧负一屏「硬盘」）。松手时判定，不会误触发点击 |
+| **触摸 - 左右滑动** | 在屏幕任意位置向左滑 = 下一页，向右滑 = 上一页，六页环形切换（电脑监控 → 语音助手 → 签腾讯 → 豆包签到 → 无线网络 → 硬盘 → 电脑监控；在电脑监控页向右滑即进入左侧负一屏「硬盘」）。松手时判定，不会误触发点击 |
 | **触摸 - 上下滑动** | 仅在**硬盘**页生效：向上滑 = 下一屏硬盘（每屏 5 块），向下滑 = 上一屏；≤5 块或已在首/末屏时无动作 |
-| **触摸 - 点击** | 顶栏五个小色条对应五页（从左到右：硬盘 / 电脑监控 / 语音助手 / 积分签到 / 无线网络）；语音页点任意处 = 开始/停止说话；积分页点任意处或“同步”按钮 = 刷新+签到；等待页点任意处 = 进入无线网络页；无线网络页内按界面按钮操作 |
+| **触摸 - 点击** | 顶栏六个小色条对应六页（从左到右：硬盘 / 电脑监控 / 语音助手 / 签腾讯 / 豆包签到 / 无线网络）；语音页点任意处 = 开始/停止说话；签腾讯页点任意处或“同步”按钮 = 刷新+签到；豆包签到页点任意处或“同步”按钮 = 刷新额度并签到；等待页点任意处 = 进入无线网络页；无线网络页内按界面按钮操作 |
 
 - 开机 0.9 s 启动画面（“桌面助手”）后进入等待页；**首次未配网会自动打开「无线网络」页**；顶栏右上角固定显示 **WiFi / 串口 / 服务** 三个独立状态图标（扇形信号 / USB 插头 / 显示器，颜色含义见上文），等待页/各页面通用。
-- 顶部页签（5 段）：粉色 = 硬盘（负一屏），青色 = 电脑监控，紫色 = 语音助手，绿色 = 积分签到，琥珀色 = 无线网络（当前页高亮）。
+- 顶部页签（6 段，每段 53 px）：粉色 = 硬盘（负一屏），青色 = 电脑监控，紫色 = 语音助手，绿色 = 签腾讯，蓝色 = 豆包签到，琥珀色 = 无线网络（当前页高亮）。翻页顺序按 `k_page_ring`（监控 → 语音 → 签腾讯 → 豆包 → 无线 → 硬盘 → 监控）。
 - 板载红蓝双色 LED（AW9523B P1_1 红 / P1_2 蓝）**默认保持熄灭**（`main.c` 的 `CONN_LED_ENABLE` 为 0，原“电脑端在线亮蓝灯”已关闭）；板上另有一颗硬件 PWR 电源蓝灯，上电常亮，不受软件控制。背光在首帧画面刷出后才点亮。
 - 开机 1.2 s 内屏蔽按键/触摸轮询，并忽略开机前已按下的键与触摸，避免上电瞬间误触发。
 
@@ -317,16 +322,18 @@ https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-p
 | `--discover [--timeout 1.5]` | UDP 广播发现已联网的 BOX3 并打印（名称 / 固件 / IP / 端口），随后退出 |
 | `--interval 0.5` | 资源采样/发送间隔（秒） |
 | `--quiet` | 不打印实时状态行 |
-| `--no-voice` / `--no-wb` | 分别禁用语音链路 / 积分签到 |
+| `--no-voice` / `--no-wb` / `--no-db` | 分别禁用语音链路 / 签腾讯（WorkBuddy 积分）/ 豆包签到 |
 | `--no-send` | 语音/`--say` 只粘贴到 WorkBuddy 输入框，不自动回车发送 |
-| `--no-checkin` | 只查询积分和签到状态，不执行自动签到 |
-| `--wb-refresh 300` | 后台积分自动刷新周期（秒，默认 300s，换日自动触发签到） |
+| `--no-checkin` | 只查询积分和签到状态，不执行自动签到（对签腾讯与豆包签到同时生效） |
+| `--wb-refresh 300` | 后台签腾讯积分自动刷新周期（秒，默认 300s，换日自动触发签到） |
+| `--db-refresh 300` | 后台豆包签到自动检查周期（秒，默认 300s，连接建立时另会立即触发一次） |
 | `--once` | 打印一条采样 JSON 后退出 |
 | `--list` | 列出 ESP32-S3 候选串口 |
 | `--screenshot out.png` | 让板子回传当前帧缓冲并保存为 PNG（配合 `--wifi` 可无线截图） |
 | `--snap out.png [--snap-after 3]` | 边推数据边在 N 秒后截图退出 |
 | `--samples N` | 推送 N 个样本后退出（测试用） |
 | `--wb-test` | 查询 WorkBuddy 积分/签到并打印 JSON 后退出 |
+| `--db-test` | 查询豆包工作签到/额度并打印 JSON 后退出（配合 `--no-checkin` 只看状态不签到） |
 | `--say "文字"` | 测试：把文字注入 WorkBuddy 当前会话并发送（配合 `--no-send` 只粘贴） |
 | `--asr-test file.wav` | 测试：离线识别一个 16 kHz 单声道 16-bit WAV |
 
@@ -344,6 +351,18 @@ https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-p
 - 屏幕显示（全部为中文）：顶部大卡为剩余积分（39 px 大数字）+ 进度条，右侧竖排「本期已得 +N」与「总额 N」（17 px 粗体 `font_lg` 数值，标签 11 px，互不挤压）；下方两张卡为「连续签到 N 天 / 累计 N 天」（累计天数数字用 17 px `font_lg`，与 16 px 中文等高）与「今日签到 +N / 已签到·待签到」（25 px 粗体 `font_val` 数值）；底部状态行（“今日已签到” / “签到成功 +100” / “登录已过期” / “状态查询失败” 等）+「上次同步 HH:MM:SS」（17 px 数字）与“同步”按钮。
 - `wb_oracle_client.py` 已扩展为同时在 `%LOCALAPPDATA%\Programs\WorkBuddy` 和 `C:\Program Files\WorkBuddy`（本机实际位置）下定位客户端运行时，也可用环境变量 `WB_ORACLE_EXE` 显式指定。
 - 登录态失效时状态行/控制台会显示“登录已过期”，重新登录 WorkBuddy 客户端后再次同步即可。**v1.5.3 起自动处理**：控制台每 3 秒检查登录态文件（`%LOCALAPPDATA%\CodeBuddyExtension\Data\Public\auth\workbuddy-desktop.info`）的修改时间，一旦变化（客户端刷新令牌 / 重新登录）就自动重新同步积分并推送到设备；查询返回登录失效时自动执行一次「更新登录信息」（最多每 3 分钟一次）：重新读取本地登录态，若令牌过期或无法解密则唤起 WorkBuddy 客户端刷新登录态并等待新令牌（最长 30 秒），成功后立即重新同步。「积分签到」页可查看登录有效期/剩余天数/更新时间，也可手动点「更新登录信息」。接口：`GET /api/wb/login`、`POST /api/wb/login/refresh {"open_client":true}`；相关日志会带上具体原因（如 `OracleLayoutError: oracle 进程异常退出（退出码 N）`），环境类错误显示为「客户端异常」而不再一律提示「登录已过期」。
+
+## 豆包签到（豆包工作）
+
+`pc/doubao_checkin.py` + `pcmon.py` 的 `DbWorker` + 控制台「豆包签到」页 + 固件 `UI_PAGE_DB`，用于每天自动领取**豆包工作（DoubaoWork）**的签到额度（每日 +200，每周一翻倍）。
+
+- **数据来源（无需登录、不改客户端）**：直接读取本机豆包工作客户端（默认 `%LOCALAPPDATA%\DoubaoWork\User Data`）的登录 Cookie；客户端运行时 `Cookies` 文件被独占锁定，因此用 `NtQuerySystemInformation(SystemExtendedHandleInformation)` 枚举 `DoubaoWork.exe` 的句柄，经 `DuplicateHandle` 复制出 `Network\Cookies` 文件句柄读入内存（不关闭、不影响正在运行的客户端）。Cookie 用 `Local State` 里的 `os_crypt.encrypted_key`（DPAPI 解出 32 字节 AES 密钥）做 AES-256-GCM 解密，并剥掉明文前 32 字节的 `SHA256(host)` 前缀；仅保留值全为可打印 ASCII 的 `.doubao.com` 等条目，至少包含 `sessionid/sessionid_ss/sid_tt` 之一，否则报「豆包登录已失效」。
+- **检查 / 签到页面**：用本机 Chrome 或 Edge 起一个**无头**临时实例（独立临时 profile，`--headless=new`，约 480×800），通过 CDP `Network.setCookie` 注入解密后的 Cookie、把 UA 覆盖为 `…Chrome/<ver>… SamanthaDoubao/<版本>`，打开 `https://www.doubao.com/pc/agent-explore`（免费用豆包工作页），读取 `[data-reward-code="daily_signin"]` 卡片：出现 `rewarded`/对勾图标且无按钮 = 今日已签；出现 `button.action-*`（「立即签到」）= 今日未签。未签且允许自动签到时，在页面内 `el.click()` 触发官方签到请求（需要页面 SDK 生成的 `a_bogus` 签名，不能自行伪造）；随后回读卡片确认已签并提取「累计获得额度」「每日 +N 额度」。读完即关闭无头浏览器并删除临时目录。全程不弹出可见窗口、不抢焦点。
+- **触发时机（自动）**：控制台启动/设备连接建立（USB 或 WiFi）、后台每 `db_refresh` 秒（默认 300，可在设置中 30–3600 调整或关闭 `auto_db`）、设备端进入豆包签到页或点「同步」/ 在豆包页按 K0、控制台「刷新额度并签到」/「仅刷新状态」。今日未签就自动签，已签则只刷新额度；`auto_db_checkin` 控制是否自动签，`--no-checkin` 对签腾讯与豆包签到同时生效。
+- **协议**：设备 → 电脑 `DB_REQ`（请求刷新，进入页面/点同步/连接建立时发出）；电脑 → 设备 `DB_BUSY`（正在查询，UI 转圈）与 `DB {json}`（`ok,valid,today,checked,daily,earned,status,upd`，`status` 为中文短句如「今日已签到」「签到成功 +200」「未找到签到按钮」「豆包登录已过期」「未进入签到页」）。
+- **接口**：`POST /api/db/refresh {"checkin": true|false}`（强制刷新；`checkin=true` 未签则签）；`GET /api/db-info` 不单独提供，环境信息随 `/api/state` 的 `db_info` 返回（`installed/running/exe/data_dir/browser/browser_path`）；`/api/settings` 新增 `auto_db`、`auto_db_checkin`、`db_refresh`。
+- **依赖**：Python 包 `cryptography`（AES-GCM 解密 Cookie，已加入 `pc/requirements.txt` 与打包 spec）；无头浏览器使用本机已安装的 Chrome 或 Edge（或 `BOX3_DB_BROWSER` 指定路径）。找不到浏览器、未安装豆包工作、登录过期时仅在状态行/控制台显示中文提示，不影响其余功能。
+- 实测（2026-12-27）：解密出 34 条可注入 Cookie，无头页面正常加载并识别为「今日已签到」（累计 400 额度、每日 +200）；`python pcmon.py --db-test`、控制台 `POST /api/db/refresh` 均约 5 s 返回 `{ok:1,valid:1,today:1,checked:0,daily:200,earned:400,status:"今日已签到"}`。**未签→点击签到**路径已按页面按钮通用匹配实现，但测试当日账号已签，尚未在真实未签状态下端到端验证。
 
 ## 语音链路（K1 / 触摸 / 控制台文字测试）
 
@@ -479,19 +498,19 @@ box3-pc-monitor/
 ├─ .gitignore / .gitattributes     忽略规则 / LFS 与大文件声明
 ├─ .github/                       Issue 模板 + Actions 发布流水线（workflows/release.yml，打 tag 自动出 Release）
 ├─ README.md                      本文档
-├─ firmware/                      ESP-IDF 工程 (v6.1, esp32s3, 固件版本 1.5.17)
+├─ firmware/                      ESP-IDF 工程 (v6.1, esp32s3, 固件版本 1.5.18)
 │  ├─ main/
-│  │  ├─ main.c                   统一行协议(USB CDC + TCP)、PING/VER/WIFI/SHOT/PAGE/KEY/TAP…；RX/UI/AUDIO/INPUT/SHOT 任务 + 事件队列
+│  │  ├─ main.c                   统一行协议(USB CDC + TCP)、PING/VER/WIFI/SHOT/PAGE/KEY/TAP/DB_REQ…；RX/UI/AUDIO/INPUT/SHOT 任务 + 事件队列
 │  │  ├─ net.c / net.h            WiFi STA（NVS 凭据、自动重连、扫描）+ TCP 8266 服务端 + UDP 8267 发现
 │  │  ├─ ble_prov.c / .h          NimBLE GATT 配网服务（INFO/CTRL/SCAN/CRED）
 │  │  ├─ board.c / board.h        I2C/AW9523B/ST7789/CHSC5432 触摸/三键/背光/LED/整帧异步 DMA 刷新（双缓冲）
 │  │  ├─ audio.c / audio.h        ES7210 初始化 + I2S RX 16kHz 单声道采集
-│  │  ├─ ui.c / ui.h              320×240 自绘全中文五页 UI（硬盘负一屏/监控/语音/积分/无线网络 + 密码键盘）
+│  │  ├─ ui.c / ui.h              320×240 自绘全中文六页 UI（硬盘负一屏/监控/语音/签腾讯/豆包签到/无线网络 + 密码键盘）
 │  │  ├─ fonts.c / fonts.cjk.c    抗锯齿 ASCII 字库 + 16×16 中文字库
 │  │  └─ CMakeLists.txt
 │  ├─ tools/gen_fonts*.py         字库生成脚本
 │  ├─ partitions.csv / sdkconfig.defaults
-│  └─ CMakeLists.txt              project(box3_pc_monitor VERSION 1.5.17)
+│  └─ CMakeLists.txt              project(box3_pc_monitor VERSION 1.5.18)
 ├─ pc/
 │  ├─ box3_hub_gui.py             控制台后端：USB/WiFi 链路 + 监控/语音/积分/探索/蓝牙配网/烧录 + 静态站点 + 托盘/自启 API
 │  ├─ desktop.py                  系统托盘图标、HKCU 开机自启、应用窗口隐藏/恢复、关闭到托盘监视、显示器电源控制
@@ -499,7 +518,8 @@ box3-pc-monitor/
 │  ├─ screen_schedule.py          ★ 息屏调度：时间段/星期/中国节假日判定 + holiday-cn 自动采集与本地缓存
 │  ├─ box3_ble.py                 BLE 配网命令行工具（bleak）
 │  ├─ gui/                        Vue 3 + Vite 控制台前端（src/ + 已构建 dist/ + Electron 启动器；各页签在 src/components/*Tab.vue）
-│  ├─ pcmon.py                    纯命令行模式 + 共用模块（Link/Sampler/WbWorker/VoiceWorker/AsrEngine/discover）
+│  ├─ doubao_checkin.py           ★ 豆包工作签到：句柄复制读锁定 Cookies + DPAPI/AES-GCM 解密 + 无头浏览器 CDP 检查/点击签到
+│  ├─ pcmon.py                    纯命令行模式 + 共用模块（Link/Sampler/WbWorker/DbWorker/VoiceWorker/AsrEngine/discover）
 │  ├─ wb_oracle/                  借客户端 Electron 运行时发已鉴权请求
 │  ├─ models/                     离线 ASR 模型（78 MB，随仓库提交；sherpa-onnx paraformer-zh-small）
 │  ├─ requirements.txt / start_*.bat / start_*.sh
@@ -559,7 +579,7 @@ box3-pc-monitor/
 
 | 消息 | 说明 |
 | --- | --- |
-| `PING\n` | 板子回 `PONG fw=1.5.17 board=1 alloc=1 mic=1 codec=0x40 page=0 heap=… psram=… wifi=connected ip=192.168.100.118 rssi=-51 ble=BOX3-BDFC bleerr=0 tr=usb\|tcp sleep=0\|1`；`page` 为当前页 0 监控 / 1 语音 / 2 积分 / 3 无线网络 / 4 硬盘；`tr` 为本次回复走的链路；`sleep` 为背光是否已关闭（v1.5.16+） |
+| `PING\n` | 板子回 `PONG fw=1.5.18 board=1 alloc=1 mic=1 codec=0x40 page=0 heap=… psram=… wifi=connected ip=192.168.100.118 rssi=-51 ble=BOX3-BDFC bleerr=0 tr=usb\|tcp sleep=0\|1`；`page` 为当前页 0 监控 / 1 语音 / 2 签腾讯 / 3 无线网络 / 4 硬盘 / 5 豆包签到；`tr` 为本次回复走的链路；`sleep` 为背光是否已关闭（v1.5.16+） |
 | `VER\n` | 板子回 `VER fw=1.5.12 project=box3_pc_monitor date=Dec_22_2026 time=18_xx_xx idf=v6.1 keys=K0:NEXT,K1:VOICE,K2:PREV net=wifi+ble` |
 | `SHOT\n` | 板子回 `SHOT 320 240 153600\n` + 153600 字节 RGB565 小端帧缓冲（行优先） |
 | `WIFI\n` | 板子回 `WIFI state=noconf\|connecting\|connected\|failed ip=0.0.0.0 rssi=0 scan=0\|1 ble=BOX3-BDFC has=0\|1 ap=12 rsn=0 ssid=<剩余整行>`（**`ssid` 必须是最后一个字段**，可含空格与 UTF-8） |
@@ -567,9 +587,11 @@ box3-pc-monitor/
 | `{json}\n` | 一帧资源数据（`cpu/cores/freq/ctemp/ram/ram_u/ram_t/gpu/gtemp/gpu_name/vram_u/vram_t/disk/disk_u/disk_t/net_rx/net_tx/up/host/disks`）；`disks` 为硬盘数组（见下），行缓冲 `RX_LINE_MAX=2048` 字节 |
 | `WB {json}\n` | 积分快照：`ok,valid,bal,tot,streak,daily,earned,days,today,checked,status,upd`；`status` 为 UTF-8 中文，最长 16 个字 |
 | `WB_BUSY\n` | 正在查询积分（UI 进入加载态） |
+| `DB {json}\n` | **v1.5.18+** 豆包签到快照：`ok,valid,today,checked,daily,earned,status,upd`（`today` 今日已签、`checked` 本次刚签到、`daily` 每日奖励额度、`earned` 累计获得额度）；`status` 为 UTF-8 中文短句，最长 63 字节 |
+| `DB_BUSY\n` | **v1.5.18+** 正在查询豆包额度（豆包签到页进入加载态） |
 | `VOICE_TEXT <utf8>\n` | 识别出的文字（THINKING 状态显示） |
 | `VOICE_SENT\n` / `VOICE_ERR <msg>\n` | 注入成功 / 中文失败原因 |
-| `PAGE n\n` | 切页 0 电脑监控 / 1 语音助手 / 2 积分签到 / 3 无线网络 / 4 硬盘（控制台“页面切换”使用） |
+| `PAGE n\n` | 切页 0 电脑监控 / 1 语音助手 / 2 签腾讯 / 3 无线网络 / 4 硬盘 / 5 豆包签到（控制台“页面切换”使用） |
 | `SCROLL d\n` | 模拟硬盘页上下滑动（`d=1` 下一屏、`d=-1` 上一屏；仅当当前页为硬盘页且多于 5 块时生效），用于自动化测试 |
 | `SLEEP 0\|1\n` | **v1.5.16+** 关 / 开 LCD 背光（息屏）；设备回 `SLEEP_STATE 0\|1` 确认。息屏时停止刷屏但按键/触摸仍轮询，任意按键或触摸只唤醒、不翻页，并回 `SLEEP_STATE 0` 让控制台同步状态 |
 | `SLEEP\n` | **v1.5.16+** 查询当前背光状态，回 `SLEEP_STATE 0\|1` |
@@ -600,7 +622,8 @@ box3-pc-monitor/
 
 | 消息 | 说明 |
 | --- | --- |
-| `WB_REQ\n` | 请求刷新积分/签到（连接建立、进入积分签到页、点“同步”时发出） |
+| `WB_REQ\n` | 请求刷新签腾讯积分/签到（连接建立、进入签腾讯页、点“同步”时发出） |
+| `DB_REQ\n` | **v1.5.18+** 请求刷新豆包额度/签到（连接建立、进入豆包签到页、点“同步”时发出） |
 | `VOICE_START\n` / `VOICE_END\n` | 开始/结束录音 |
 | `VOICE_CANCEL\n` | 本次录音已作废（录音中离开语音页），电脑端应丢弃已收到的 PCM，不识别、不发送 |
 | `AUDIO <nbytes>\n` | 随后紧跟 `nbytes` 字节 16 kHz 单声道 s16le PCM（每 100 ms 一帧 3200 字节） |
@@ -612,13 +635,14 @@ box3-pc-monitor/
 - **2.4 GHz only**：ESP32-S3 不支持 5 GHz WiFi；`WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY (210)` 偶发出现（路由器一时未给出兼容的安全模式），设备会在重试预算内重试（约 30 s 后显示失败），重新配网/重启后通常即可连上，不属于固件错误。
 - **BLE 配网为明文 GATT**：只适合家庭局域网首次配网；凭据仅写入设备 NVS，不经过云端。多位邻居同时配网时按广播名 `BOX3-XXXX` 区分。
 - **单 TCP 客户端**：设备同一时刻只服务一个 WiFi 客户端；控制台与 `pcmon.py` 不要同时用 WiFi 连同一台设备。
-- **物理按键与触摸**：K2（上一页）/K0（下一页）翻页与 K1 语音录音逻辑、屏幕点击/键盘输入、顶栏五页签点击（模拟 `TAP 96 14` → 监控页、`TAP 32 14` → 硬盘页）和硬盘页翻页（`SCROLL 1/-1`）已通过命令和真机截图验证；但本机无人值守没法真实用手指按压，**按键手感、触摸坐标方向（如上下/左右相反，改 `board.c` 的 `TOUCH_INVERT_X/Y` 即可）以及左右/上下滑动的手感请上手确认**（阈值：水平位移 ≥ 40 px 且 > 垂直位移 1.5 倍切页；垂直位移 ≥ 26 px 且 > 水平位移 1.5 倍在硬盘页翻屏）。RES 键为硬件复位，无法也不应重新定义。
+- **物理按键与触摸**：K2（上一页）/K0（下一页）翻页与 K1 语音录音逻辑、屏幕点击/键盘输入、顶栏页签点击和硬盘页翻页（`SCROLL 1/-1`）已通过命令和真机截图验证；但本机无人值守没法真实用手指按压，**按键手感、触摸坐标方向（如上下/左右相反，改 `board.c` 的 `TOUCH_INVERT_X/Y` 即可）以及左右/上下滑动的手感请上手确认**（阈值：水平位移 ≥ 40 px 且 > 垂直位移 1.5 倍切页；垂直位移 ≥ 26 px 且 > 水平位移 1.5 倍在硬盘页翻屏）。RES 键为硬件复位，无法也不应重新定义。**v1.5.18 起顶栏改为 6 段（每段 53 px）**：`TAP 26 14` 硬盘 / `TAP 79 14` 监控 / `TAP 132 14` 语音 / `TAP 185 14` 签腾讯 / `TAP 238 14` 豆包签到 / `TAP 291 14` 无线网络；6 页渲染与顶栏点击命中待烧录 v1.5.18 后真机确认（旧固件 v1.5.17 为 5 段 64 px：`TAP 32 14` 硬盘、`TAP 96 14` 监控）。
 - **硬盘列表**：显示的是**卷（分区）**的容量 + 所在**物理盘**的读写速度；读写速度依赖 `psutil.disk_io_counters(perdisk=True)`，极少数系统/权限下拿不到计数时速度显示 0。同一物理盘多个分区共享同一速度。最多 12 块卷，超过会被截断。
 - **语音注入**会短暂抢占前台焦点并操作 WorkBuddy 窗口（粘贴到当前会话输入框 → 回车）；如 WorkBuddy 窗口最小化会先恢复。没有 WorkBuddy 窗口时会提示“未找到对话窗口”。该注入依赖 pywin32，目前仅 Windows 可用。
 - **识别质量**：Paraformer zh-small 适合安静环境近距离说话；环境噪声大时可能识别成语气词，可换更大的 SenseVoice 模型（放到 `pc\models\` 自动识别）。
 - **GPU**：仅 NVML 支持 NVIDIA；AMD/Intel 或未装 NVIDIA 卡时显卡卡片显示“未检测到显卡”，显存卡片显示“未检测到显存”。
 - **网络速率**：所有 up 且非 loopback 网卡总和，虚拟网卡/VPN 可能重复计入。
 - **积分接口**：非官方公开 API，客户端升级后路径或登录态格式可能变化；失效时屏幕状态行会显示“登录已过期”“状态查询失败”等中文提示，需要更新 `pc\wb_oracle\main.js` 或重新登录。
+- **豆包签到**：同样是非官方接口/页面（`doubao.com/pc/agent-explore` 的每日签到卡片），页面改版（DOM 类名、`data-reward-code`、按钮文案）或豆包工作升级 Cookie 加密版本（如出现 `v20` App-Bound 加密）后可能失效，届时状态行会显示「未找到签到按钮」「豆包登录已过期」「未进入签到页」等中文提示，需调整 `doubao_checkin.py` 的选择器或解密逻辑。需要本机装有 Chrome 或 Edge 作为无头浏览器；仅支持 Windows（依赖 Win32 句柄枚举/DPAPI 与豆包工作 Windows 客户端）。
 - **控制台烧录**：依赖本机 ESP-IDF（默认 Windows 安装路径 `C:/Espressif/tools/...`），非 Windows 或自定义安装位置请先在已激活 ESP-IDF 的终端中运行，或用 `BOX3_IDF_PROFILE` 指定配置脚本；自定义 bin 需自行选择正确写入地址（0x0 合并固件 / 0x10000 应用固件）。烧录走 USB 串口，需插数据线。仅烧录 Release 固件时用「版本更新」页即可，不需要 ESP-IDF。
 - **自动更新**：默认更新源是 `WanYiFeng/box3-pc-monitor` 的 GitHub Releases，可在「版本更新 → 更新源设置」改成自己的 `owner/repo`；GitHub API 匿名调用每 IP 每小时限 60 次；EXE 未签名，SmartScreen 可能提示；更新后的 EXE 在下次启动前需等待旧进程关闭（脚本会等 8 秒后重试移动），若更新脚本失败详情见数据目录 `update/apply.log`；从源码运行不支持就地替换 EXE。设备固件烧录同样需要 USB 数据线。
 - **原厂固件备份**：esptool 读大块 flash 时 USB 断链未备份成功；原厂固件可在正点原子资料下载中心重新获取。
@@ -626,6 +650,7 @@ box3-pc-monitor/
 
 ## 版本记录
 
+- **v1.5.5**（控制台）+ **v1.5.18**（固件，**2026-12-27**）：**新增「豆包签到」页 + 两个签到全自动 + 控制台页签编排**。① 固件新增第 6 页「豆包签到」（`UI_PAGE_DB = 5`、`ui_db_t`、`render_db`、`ui_set_db/ui_set_db_loading`、`UI_ACT_DB_REFRESH`）：累计获得额度大卡、每日签到 +N 额度（每周一翻倍）、今日签到状态、上次同步时间与蓝色「同步」按钮；顶栏扩为 6 段（53 px，新增蓝色豆包页签），新增 `k_page_ring` 环形翻页表（监控→语音→签腾讯→豆包→无线→硬盘→监控）供 K0/K2/滑动统一使用；协议新增 `DB_REQ`（设备→PC）、`DB {json}`、`DB_BUSY`（PC→设备），连接建立/进入豆包页/点同步/按 K0 翻到该页即发 `DB_REQ`；原「积分签到」页改名「签腾讯」（`PAGE 2` 语义不变）。② 新增 `pc/doubao_checkin.py`：通过 `NtQuerySystemInformation` 枚举 `DoubaoWork.exe` 句柄并 `DuplicateHandle` 读取被独占锁定的 `Cookies`（不关闭/不改动客户端）→ `Local State` 的 `os_crypt` 密钥经 DPAPI 解出 → AES-256-GCM 解密并剥离 `SHA256(host)` 前缀 → 过滤出合法 Cookie → 启动本机 Chrome/Edge 无头实例（临时 profile）+ CDP 注入 Cookie 与 `SamanthaDoubao/<ver>` UA → 打开 `www.doubao.com/pc/agent-explore` 解析 `daily_signin` 卡片，已签显示额度，未签且允许自动签到时 `el.click()` 触发官方签到并回读确认；全程无窗口、静默。③ `pcmon.py` 新增 `DbWorker`（`DB_BUSY` → 查询 → `DB {json}`）、`--db-test`、`--no-db`、`--db-refresh`（默认 300 s）、`--no-checkin` 同时作用于豆包签到；控制台 `box3_hub_gui.py` 接入 `DbWorker`，连接建立/定时/`DB_REQ`/`POST /api/db/refresh {"checkin":bool}` 触发，设置新增 `auto_db`、`auto_db_checkin`、`db_refresh`（30–3600 s），`/api/state` 新增 `db`、`db_loading`、`db_info`。④ 控制台 `APP_VERSION = 1.5.5`：前端 `App.vue` 页签改为由 `settings.tab_order/tab_hidden` 驱动，新增「编排」弹窗（逐页签显示/隐藏、上移/下移、恢复默认、保存，至少保留一页），保存到数据目录 `tab_layout.json`（已加入 `.gitignore`）；新增「豆包签到」页 `DbTab.vue`（额度大卡、四张统计卡、刷新并签到 / 仅刷新状态、自动化设置、运行环境）与角标；`WbTab.vue` 改名为「签腾讯」；`store.js` 新增 `dbRefresh`；打包 spec 加 `doubao_checkin`/`cryptography`（requirements 加 `cryptography>=41`）。实测：账号当日已签状态下 `--db-test`、控制台刷新均约 5 s 返回 `{ok:1,valid:1,today:1,checked:0,daily:200,earned:400,status:"今日已签到"}`；控制台 8791 测试实例验证 `/api/state`、`/api/db/refresh`、编排保存/钳制/全隐藏保护并截屏确认界面（`screenshots/39_pc_db.png`、`40_pc_tabs.png`）；固件 `idf.py build` 成功（bin 0x14ce80）。未签→点击签到路径与真机烧录后的 6 页渲染/顶栏点击待上手验证。
 - **v1.5.4**（控制台）+ **v1.5.17**（固件，**2026-12-25**）：**修复偶发“断链”（设备回到「等待电脑连接」/ 控制台链路闪断）**。排查发现原实现把“链路存活”和“遥测帧到达”绑死，几处会把瞬时卡顿放大成断链：① 设备端只认遥测 JSON 才刷新在线时间且超时仅 3.5 s，而控制台 `PING` 每 2.5 s 一次、`WIFI` 每 2 s 一次——只要主循环被任何操作占住 >1 s，或用户暂停推送 / 把采样间隔调到 3.5 s 以上，设备立刻切等待页（还会打断录音、重发 `WB_REQ`）。固件改为 `handle_line()` 入口对**任意一行**协议数据刷新活跃时间，`LINK_TIMEOUT_US` 3500→6000 ms；`shot_task` 在录音期间不再等 1.5 s 后硬发（会与 `AUDIO` 帧交错污染语音流），改为直接丢弃本次截图请求。另外修复 WiFi TCP 的 `net_send()`：lwIP 发送缓冲满（`EAGAIN`）时原来只重试 6×10 ms（60 ms）就置 `s_tcp_dead` 关连接，WiFi 稍有抖动（如 150 KB 截图帧发送中）画面就被截断（实测出现过 `截图数据不完整: 149760/153600 字节` 并触发重连）；现改为按「连续 1.2 s 无进展」才判死，发送锁等待 300→1000 ms，15 次连续手动截图 + 32 秒高频自动截图零断链。② 控制台自动预览/手动截图原来在 Hub 主循环里同步执行 `take_screenshot()`（旧实现最长可阻塞 10 s，期间遥测断流 → 设备超时），且 `paused()` 存在竞态：暂停标志 `_paused` 可能残留上一次的 set 值，导致直读线程还没真正停稳就开始读串口，读线程与截图线程互抢字节、半帧像素又被当成行协议解析。现改为**截图放后台线程**（`request_shot` + `_shot_busy`），遥测推送不再被阻塞；`paused()` 先清 `_paused` 再置 `_pause_req`，1.5 s 未停稳直接报错；截图期间不再整段持有写锁，而是把带写锁的端口代理 `_PausedPort` 交给 `take_screenshot()`（每次写操作单独加锁）：**遥测 JSON 可继续每秒写入**（固件不回应遥测，不会污染 SHOT 帧），而 `Link.send()` 会把 `PING`/`WIFI`/翻页等会产生回包的命令挡到截图结束（`Hub.run` 在 `_shot_busy` 时也跳过 `WIFI`/`PING`/命令队列），避免回包插进二进制帧；40 秒实测遥测最大间隔从 2.31 s 降到 **0.62 s**（自动 + 手动每 2 秒一次截图）；`take_screenshot()` 改为有界等待（截图头 2.5 s、整帧 3 s、静默 1.5 s）并新增 `ScreenshotError.desync`：收到截图头后断流视为协议失步，置 `link.failed` 触发干净重连，只超时没帧则仅记日志。③ 新增链路看门狗：控制台每 2.5 s 发 `PING`，读线程记录 `last_rx_ts`（收到任意字节即刷新）与 `last_error`（读线程异常原因），**8 s 无任何字节**判定静默断开并重连，日志明确写「设备连接已断开（原因），正在重连… / 设备 N 秒无响应…」；`_mark_disc` 之前读线程挂掉不记日志的问题一并修复。④ 兼容旧固件：采样间隔设置 > 2 s 时控制台每 2 s 补发上一帧遥测保活（不重新采样）；写入失败日志改为通用的「链路写入失败」。⑤ 运行日志落盘 `%LOCALAPPDATA%\BOX3Console\console.log`（1 MB 轮转），便于回溯偶发问题。实测：控制台 v1.5.4 连接 COM11 稳定，遥测间隔最大 0.83 s，自动/手动截图后无断链闪烁；固件 v1.5.17 编译烧录后 `PONG/VER fw=1.5.17`，暂停推送只发 PING 设备也保持在线。
 - **v1.5.3**（控制台，**2026-12-24**）：**WorkBuddy 登录信息自动更新/自动同步 + 控制台窗口去重 + 失败原因细化**。① 修复「积分签到」页偶发停在“登录已过期/暂无积分数据”后无法自愈的问题：`pcmon.py` 新增 `wb_login_info()`（只读展示账号尾号、登录有效期、剩余天数、登录态文件更新时间，不接触 token）、`wb_login_probe()`（`wb_oracle` 的 `check` 模式，仅验证登录态能否解密，不发网络请求）、`wb_refresh_login()`（重新读取登录态；若失效/过期则唤起 WorkBuddy 客户端 `WorkBuddy.exe` 刷新令牌并等待登录态文件更新，最长 30 秒）。② `box3_hub_gui.py`：新增 `auto_login_update` 设置（默认开启）、后台登录态文件监听线程（3 秒轮询，文件变化即自动重新同步积分并推给设备）、积分失败且属登录问题时自动触发一次登录信息更新（冷却 180 秒）；新增 `GET /api/wb/login`、`POST /api/wb/login/refresh`；`/api/state` 增加 `wb_login`、`wb_login_updating`、`/api/wb/login` 返回客户端运行状态；`WbError` 带 `detail`，日志输出真实原因（如 oracle 退出码）；`wb_oracle` 非 0 退出码细分（3=登录态、4=网络、其它=运行时异常）并在 `_fail_nonzero` 中带上退出码与 stdout/stderr 摘要，环境类错误不再误报「登录已过期」。③ 前端 `WbTab.vue` 新增「登录信息」卡片（账号、登录有效期与剩余天数、登录信息更新时间、状态标签、「更新登录信息」按钮、更新中指示）与「自动更新登录信息」开关，红/橙提示条更新并附「更新登录信息」快捷按钮；`store.js` 新增 `wbLoginRefresh` / `wbLoginInfo`。④ 修复「打开一堆窗口」：`desktop.py` 新增 `focus_existing_console()`（找到已有控制台窗口则置前，残留的重复/黑屏窗口用 `WM_CLOSE` 关闭），`show_console()` 与 `open_app_window()` 统一改为**复用唯一窗口**，不再每次启动或唤回都新开浏览器窗口。⑤ 重新打包 `dist/BOX3Console.exe`（≈119.5 MB，LFS）。实测：登录信息卡片实时显示「个人账号 · …3eff09 / 有效期 2027-01-11（剩余 18 天）」；点击「更新登录信息」日志 `正在更新 WorkBuddy 登录信息… → 登录信息有效（剩余 18.0 天）→ 重新查询积分`；改写登录态文件（内容不变仅 mtime 变化）触发 `检测到 WorkBuddy 登录信息已更新，自动重新同步积分` 并成功刷新余额；模拟登录态缺失时提示 `未找到登录态文件，请打开 WorkBuddy 客户端登录`；窗口清理后仅保留 1 个控制台窗口。
 - **v1.5.2**（控制台，**2026-12-23**）：**开机自启完全静默，不弹出客户端窗口**。① 新增 `--silent` 启动参数：不打开控制台窗口、不弹任何提示；以 `--silent` 启动时若检测到已有实例只静默退出（不再唤回旧窗口）。② 开机自启命令改为 `"<EXE>" --tray --no-browser --silent`（`pc/desktop.py` 的 `app_command()`），登录后只驻留系统托盘。③ 兜底：若 Windows「重启应用」/ 启动快捷方式在登录后 2 分钟内拉起进程且未带 `--silent`，只要注册表自启项已开启，也自动按静默启动处理（`_early_logon()` 检测 explorer.exe 启动时间），日志记「检测到登录后自动启动：静默驻留托盘，不弹出控制台窗口」；手动双击 EXE（无参数）仍会唤出已有窗口。④ 概览页「桌面与开机自启」卡片文案同步为 `--tray --no-browser --silent`。实测（桌面 EXE）：按自启命令启动 3.8 秒就绪、全程无任何控制台/浏览器窗口（`Chrome --app` 进程数 0）、托盘图标正常；点托盘图标与再次双击 EXE 仍能正常唤出唯一窗口。

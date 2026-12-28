@@ -128,6 +128,13 @@ b4f1a6e fix: v1.5.7 控制台 + v1.5.20 固件 修复截图偶发缺尾包导致
   源码模式 `python pc/box3_hub_gui.py` 非管理员运行时助手会报 nodata，CPU 温度/功耗显示 `--`（属预期）。
 - 源码模式测试 LHM：`python` 需 Python310（已装 pythonnet 3.1.0），用 `probe` 方式或直接跑 EXE；注意 `sensor_helper` 的 stdin 看门狗在非管道 stdin 下会立刻退出。
 
+### 4.6 豆包签到补领「累计获得额度」里程碑奖励（v1.6.1 控制台，2026-12-28）
+- 用户反馈「豆包签到今天没领取到积分」。核查：今天（周一，签到翻倍）控制台 17:24:10 自动点「立即签到」，服务端 17:24:15.078 到账一笔 400「每日签到赠送」（到期 2027-01-27 17:24:15），可用总额度 2542→2942、累计 400→800，**每日签到本身已到账**。
+- 真正漏领的是进度条里程碑：累计跨过 500 档的「额外领 200 点额度」（`button[data-reward-code="points_milestone_500"]`，`class` 含 `milestoneAvailable`、`aria-disabled="false"`）。它不随每日签到自动发放，需要在活动页内点按钮（`POST /alice/ug/campaign/item/reward/claim/`，body `{campaign_group_code:"pc_incentive_task_mvp_v3", campaign_item_code:"points_milestone_500"}`，页面 SDK 签名）。原代码只识别 `[data-reward-code="daily_signin"]`。
+- 已现场点击领取：页面累计 800→1000，可用总额度 2942→3142（赠送 800→1000）。里程碑还有 2000→+500、5000→+1300 两档，以后签到跨档同样要手动点，故做进自动化。
+- 代码：`pc/doubao_checkin.py` 新增 `_JS_MILESTONES` / `_JS_CLICK_MILESTONE` / `_available_milestones()` / `_claim_milestones()`；`_probe_checkin()` 在 `do_checkin=True` 时（含今日已签到的普通刷新）逐个点击可领里程碑并回读确认，领取后刷新额度页；`db_snapshot()` 本次只领了累计奖励时 `status = "领取累计奖励 +N"`（日志另有 `豆包签到: 领取累计奖励 500 档 (额外领 200 点额度)`）。控制台版本 1.6.0→**1.6.1**，已重新打包 dist/BOX3Console.exe 并复制到桌面重启验证。
+- 注意：仅当控制台在运行（且未 `--no-checkin` / `auto_db_checkin` 开启）时才会自动签到+领累计奖励；PC 关机期间不会触发，开机会自动补签。
+
 ## 5. 遗留 / 下一步（按优先级）
 
 ### 5.1 ~~彻底脱离 AIDA64~~（v1.6.0 已完成，见 4.5）

@@ -699,6 +699,29 @@ _JS_CLICK = r"""(() => {
   return 'clicked:' + ((b.innerText || '').trim().slice(0, 20));
 })()"""
 
+# 「累计获得额度」进度条上的里程碑奖励（累计 500 / 2000 / 5000 点 → 额外 +200 / +500 / +1300 额度）。
+# 已达成但未领取的里程碑按钮带 class 含 milestoneAvailable 且 aria-disabled="false"；未达成的 aria-disabled="true"。
+_JS_MILESTONES = r"""(() => {
+  const out = [];
+  document.querySelectorAll('button[data-reward-code^="points_milestone_"]').forEach(b => {
+    const dis = b.getAttribute('aria-disabled');
+    if (dis === 'false' || /milestoneAvailable/.test(b.className || '')) {
+      out.push({code: b.getAttribute('data-reward-code') || '',
+                label: (b.getAttribute('aria-label') || b.innerText || '').trim().slice(0, 40)});
+    }
+  });
+  return JSON.stringify(out);
+})()"""
+
+_JS_CLICK_MILESTONE = r"""(() => {
+  const b = document.querySelector('button[data-reward-code="__CODE__"]');
+  if (!b) return 'no-btn';
+  if (b.getAttribute('aria-disabled') === 'true') return 'disabled';
+  try { b.scrollIntoView({block:'center'}); } catch (e) {}
+  try { b.click(); } catch (e) { return 'err:' + e; }
+  return 'clicked';
+})()"""
+
 
 def _eval(ws, session, expr, timeout=20.0):
     r = ws.call("Runtime.evaluate", {"expression": expr, "returnByValue": True, "awaitPromise": False},
@@ -802,6 +825,56 @@ def _wait_quota(ws, sess, start=0, timeout=8.0):
             break
         time.sleep(0.6)
     return _quota_from_dom(ws, sess)
+
+
+def _available_milestones(ws, sess):
+    """当前可领取（已达成未领）的里程碑按钮列表：[{code,label}]"""
+    v = _eval(ws, sess, _JS_MILESTONES)
+    if not v:
+        return []
+    try:
+        arr = json.loads(v)
+        return arr if isinstance(arr, list) else []
+    except Exception:
+        return []
+
+
+def _claim_milestones(ws, sess, log=None):
+    """领取已达成但未领取的「累计获得额度」里程碑奖励（页面内点击按钮，请求由页面 SDK 签名）。
+
+    只认 points_milestone_<数字> 且 aria-disabled=false / class 含 milestoneAvailable 的按钮；
+    每个按钮点击后回读确认其从可领取列表消失，最多 4 轮（防止页面刷新延迟漏领）。
+    """
+    claimed = []
+    for _round in range(4):
+        items = _available_milestones(ws, sess)
+        if not items:
+            break
+        progressed = False
+        for it in items:
+            code = str(it.get("code") or "")
+            if not re.match(r"^points_milestone_\d+$", code):
+                continue
+            tag = _eval(ws, sess, _JS_CLICK_MILESTONE.replace("__CODE__", code))
+            if not tag or tag == "no-btn" or tag == "disabled" or str(tag).startswith("err:"):
+                continue
+            tier = code.replace("points_milestone_", "")
+            _log(log, "豆包签到: 领取累计奖励 %s 档 (%s)" % (tier, it.get("label") or ""))
+            end = time.time() + 6.0
+            gone = False
+            while time.time() < end:
+                time.sleep(0.8)
+                if code not in [x.get("code") for x in _available_milestones(ws, sess)]:
+                    gone = True
+                    break
+            if gone:
+                claimed.append({"code": code, "label": it.get("label") or ""})
+                progressed = True
+            else:
+                _log(log, "豆包签到: 累计奖励 %s 档领取未确认" % tier)
+        if not progressed:
+            break
+    return claimed
 
 
 def _checkin_events(ws):
@@ -966,9 +1039,27 @@ def _probe_checkin(cookies, do_checkin, log=None):
             st["checkin_req"] = checkin_seen
         else:
             st["checked"] = False
-        # 可用总额度：已签到直接用并行加载的结果；刚签到成功则刷新额度页（余额 +N 后要重新取）
+        # 累计获得额度里程碑奖励（如累计 500 点 → 额外 +200 额度）不会随每日签到自动到账，需在进度条上手动点「额外领」；
+        # 每天签到时顺带检查并领取所有已达成未领取的里程碑（只在允许自动签到时领取）。
+        milestones = []
+        gain = 0
+        if do_checkin and st.get("found"):
+            try:
+                earned_before = int(st.get("earned") or 0)
+                milestones = _claim_milestones(ws, sess, log)
+                if milestones:
+                    time.sleep(1.0)
+                    s_after = _state(ws, sess)
+                    if s_after and s_after.get("found"):
+                        st = s_after
+                    gain = max(0, int(st.get("earned") or 0) - earned_before)
+            except Exception as e:
+                _log(log, "豆包签到: 累计奖励领取异常: %s" % str(e)[:100])
+        st["milestones"] = milestones
+        st["claim_gain"] = gain
+        # 可用总额度：已签到直接用并行加载的结果；刚签到成功或刚领了累计奖励则刷新额度页（余额 +N 后要重新取）
         if sess2 is not None:
-            if st.get("checked"):
+            if st.get("checked") or milestones:
                 try:
                     mark = len(ws.events)
                     ws.call("Page.reload", {"ignoreCache": False}, sess2, timeout=15.0)
@@ -1068,8 +1159,13 @@ def db_snapshot(do_checkin=True, log=None):
     checked = bool(st.get("checked"))
     daily = int(st.get("daily") or 0)
     earned = int(st.get("earned") or 0)
+    milestones = st.get("milestones") or []
+    gain = int(st.get("claim_gain") or 0)
     if checked:
         status = "签到成功 +%d" % (daily or 200)
+        ok = 1
+    elif milestones:
+        status = ("领取累计奖励 +%d" % gain) if gain > 0 else "已领取累计奖励"
         ok = 1
     elif signed:
         status = "今日已签到"

@@ -13,16 +13,13 @@
 
 ## 2. 仓库与提交状态（重要）
 
-远端 `https://github.com/WanYiFeng/box3-pc-monitor.git`。**当前网络连不上 github.com（HTTPS 握手/认证失败），
-`git push origin main` 一直失败**，本地领先远端若干提交，网络恢复后直接 `git push origin main`：
+远端 `https://github.com/WanYiFeng/box3-pc-monitor.git`。**2026-12-28 18:1x 已成功推送到远端 `main`**（`f9ee085..d07e4e1`，含 LFS 大文件 7 个约 876 MB），本地 `main` 与 `origin/main` 已同步；此前因网络连不上 github.com 积压的 v1.5.5～v1.6.1 提交已全部上云。最近提交：
 
 ```
-a7b6624 feat: v1.5.5 控制台 + v1.5.18 固件 新增豆包签到页 + 两个签到全自动 + 页签编排
-218280a feat: v1.5.6 控制台 + v1.5.19 固件 电脑监控温度着色 + 豆包签到可用总额度
-287b734 docs: README 补充处理器/内存温度来源为 AIDA64 共享内存及自启说明
-b4f1a6e fix: v1.5.7 控制台 + v1.5.20 固件 修复截图偶发缺尾包导致反复断链
-68b161f build: 重新打包桌面控制台 dist/BOX3Console.exe (v1.5.7)
-（本轮之后还有 v1.5.8 / v1.5.21 的提交，见 git log）
+1558704 feat: v1.6.1 控制台 豆包签到同时自动领取累计获得额度里程碑奖励
+d07e4e1 build: 重新打包桌面控制台 dist/BOX3Console.exe (v1.6.1)
+fb56599 build: 重新打包桌面控制台 dist/BOX3Console.exe (v1.6.0, uac_admin)
+408d8c9 feat: v1.6.0 控制台 彻底摆脱 AIDA64（隔离传感器助手: LibreHardwareMonitorLib + PawnIO 驱动，读 CPU 温度/功耗与内存温度）
 ```
 
 ## 3. 本机 Agent 环境两大坑（必读）

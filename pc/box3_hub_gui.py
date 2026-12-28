@@ -94,7 +94,7 @@ GUI_DIR = os.path.join(HERE, "gui")
 DIST_DIR = os.path.join(GUI_DIR, "dist")
 UPLOAD_DIR = os.path.join(CACHE_DIR, "uploads")
 PREVIEW_PNG = os.path.join(CACHE_DIR, "preview.png")
-APP_VERSION = "1.6.1"
+APP_VERSION = "1.7.0"
 SCREEN_CONFIG = os.path.join(DATA_DIR, "screen_schedule.json")
 TAB_LAYOUT_FILE = os.path.join(DATA_DIR, "tab_layout.json")   # 侧边栏页签编排（顺序 / 显示）
 CONSOLE_LOG = os.path.join(DATA_DIR, "console.log")   # 运行日志落盘，便于回溯偶发断链
@@ -104,17 +104,19 @@ MIN_SLEEP_FW = "1.5.16"     # first firmware with the SLEEP / SLEEP_STATE protoc
 for _d in (CACHE_DIR, UPLOAD_DIR, pm.RECORDINGS_DIR):
     os.makedirs(_d, exist_ok=True)
 
-# 设备页索引 -> 名称（与固件 ui_page_t 一致：5 = 豆包签到）
-PAGE_NAMES = {0: "电脑监控", 1: "语音助手", 2: "签腾讯", 3: "无线网络", 4: "硬盘", 5: "豆包签到"}
+# 设备页索引 -> 名称（与固件 ui_page_t 一致：5 = 豆包签到，6 = 豆包语音助手）
+PAGE_NAMES = {0: "电脑监控", 1: "腾讯语音助手", 2: "签腾讯", 3: "无线网络", 4: "硬盘",
+              5: "豆包签到", 6: "豆包语音助手"}
 KEYS = ("k0", "k1", "k2")
 
 # 控制台侧边栏页签（可编排：顺序 + 显示/隐藏；前端 App.vue 按同一 id 渲染）
-CONSOLE_TABS = ("overview", "wifi", "monitor", "voice", "wb", "db", "screen", "update", "firmware")
+CONSOLE_TABS = ("overview", "wifi", "monitor", "voice", "doubao_voice", "wb", "db", "screen", "update", "firmware")
 
 
 def _sanitize_tabs(order, hidden, base=None):
     """规范化页签编排：order 必须是 CONSOLE_TABS 的全排列；hidden 是其子集，
-    且至少保留一个可见页签。非法输入回退默认。"""
+    且至少保留一个可见页签。非法输入回退默认。
+    旧版保存的编排缺少新页签时，按默认顺序插到相邻页签旁边（如 doubao_voice 紧跟 voice）。"""
     base_order = list(base or CONSOLE_TABS)
     seen = []
     if isinstance(order, (list, tuple)):
@@ -122,9 +124,15 @@ def _sanitize_tabs(order, hidden, base=None):
             t = str(t)
             if t in CONSOLE_TABS and t not in seen:
                 seen.append(t)
-    for t in base_order:
-        if t not in seen:
-            seen.append(t)
+    for i, t in enumerate(base_order):
+        if t in seen:
+            continue
+        pos = len(seen)
+        for prev in reversed(base_order[:i]):
+            if prev in seen:
+                pos = seen.index(prev) + 1
+                break
+        seen.insert(pos, t)
     hide = []
     if isinstance(hidden, (list, tuple)):
         for t in hidden:
@@ -287,6 +295,16 @@ def open_folder(path):
 # --------------------------------------------------------------------------
 # shared state
 # --------------------------------------------------------------------------
+def _new_voice_state():
+    """One voice-assistant UI state (腾讯语音助手 -> voice, 豆包语音助手 -> doubao_voice)."""
+    return {
+        "state": "idle", "text": "", "err": "",
+        "recording": False,
+        "asr_available": False, "asr_ready": False, "asr_loading": False,
+        "asr_error": "", "model": "", "wav_mtime": 0.0,
+    }
+
+
 class AppState:
     def __init__(self):
         self.lock = threading.RLock()
@@ -337,12 +355,8 @@ class AppState:
         self.wb_login_updating = False
         self.db = None
         self.db_loading = False
-        self.voice = {
-            "state": "idle", "text": "", "err": "",
-            "recording": False,
-            "asr_available": False, "asr_ready": False, "asr_loading": False,
-            "asr_error": "", "model": "", "wav_mtime": 0.0,
-        }
+        self.voice = _new_voice_state()
+        self.doubao_voice = _new_voice_state()
         self.preview = {"data": "", "ts": 0.0, "w": 320, "h": 240}
         self.flash = {
             "busy": False, "status": "idle", "log": [], "last_ok": None,
@@ -464,7 +478,7 @@ class Hub(threading.Thread):
         self.link = pm.Link("", on_event=lambda ev, pl: self.evq.put((ev, pl)))
         self.sampler = None
         self.asr = pm.AsrEngine()
-        self.voice = pm.VoiceWorker(self.link, self.asr, auto_send=True)
+        self.voice = pm.VoiceWorker(self.link, self.asr, auto_send=bool(state.settings.get("auto_send", True)))
         self.wbw = pm.WbWorker(self.link, enabled=True)
         self.dbw = pm.DbWorker(self.link, enabled=True)
         self.flashing = False
@@ -483,17 +497,22 @@ class Hub(threading.Thread):
 
         self.voice.on_text = self._on_voice_text
         self.voice.on_state = self._on_voice_state
+        self._voice_target = "tencent"   # target of the current/last device recording
         self.wbw.on_result = self._on_wb_result
         self.dbw.on_result = self._on_db_result
 
     # ---------- callbacks from worker threads ----------
-    def _on_voice_text(self, text):
-        with self.st.lock:
-            self.st.voice["text"] = text
+    def _vstate(self, target):
+        """State dict for a voice target ('tencent' -> voice, 'doubao' -> doubao_voice)."""
+        return self.st.doubao_voice if pm.normalize_voice_target(target) == "doubao" else self.st.voice
 
-    def _on_voice_state(self, state, detail=None):
+    def _on_voice_text(self, target, text):
         with self.st.lock:
-            v = self.st.voice
+            self._vstate(target)["text"] = text
+
+    def _on_voice_state(self, target, state, detail=None):
+        with self.st.lock:
+            v = self._vstate(target)
             v["state"] = state
             if state == "error":
                 v["err"] = detail or "语音处理失败"
@@ -501,9 +520,12 @@ class Hub(threading.Thread):
                 v["err"] = ""
             wav = os.path.join(pm.RECORDINGS_DIR, "last_voice.wav")
             try:
-                v["wav_mtime"] = os.path.getmtime(wav)
+                wav_mtime = os.path.getmtime(wav)
             except OSError:
-                pass
+                wav_mtime = None
+            if wav_mtime is not None:
+                self.st.voice["wav_mtime"] = wav_mtime
+                self.st.doubao_voice["wav_mtime"] = wav_mtime
 
     def _on_wb_result(self, snap):
         data = dict(snap)
@@ -662,7 +684,7 @@ class Hub(threading.Thread):
                     self._db_request(bool(settings.get("auto_db_checkin", True)))
 
                 # 自动预览放后台线程截图，绝不阻塞遥测推送
-                if (settings["auto_preview"] and not self.st.voice["recording"]
+                if (settings["auto_preview"] and not (self.st.voice["recording"] or self.st.doubao_voice["recording"])
                         and now - last_preview >= float(settings["preview_interval"])):
                     last_preview = now
                     self.request_shot(quiet=True)
@@ -900,13 +922,14 @@ class Hub(threading.Thread):
 
     def _init_asr(self):
         avail = self.asr.available()
+        model_name = os.path.basename(os.path.dirname(self.asr.info["model"])) if avail else ""
         with self.st.lock:
-            v = self.st.voice
-            v["asr_available"] = avail
-            v["model"] = os.path.basename(os.path.dirname(self.asr.info["model"])) if avail else ""
-            v["asr_loading"] = bool(avail)
-            v["asr_ready"] = False
-            v["asr_error"] = "" if avail else "未找到离线语音模型（pc/models）"
+            for v in (self.st.voice, self.st.doubao_voice):
+                v["asr_available"] = avail
+                v["model"] = model_name
+                v["asr_loading"] = bool(avail)
+                v["asr_ready"] = False
+                v["asr_error"] = "" if avail else "未找到离线语音模型（pc/models）"
 
         if not avail:
             ulog("未找到离线语音模型（%s），语音功能不可用" % pm.MODELS_DIR, "warn")
@@ -915,11 +938,11 @@ class Hub(threading.Thread):
         def _load():
             ok = self.asr.load()
             with self.st.lock:
-                v = self.st.voice
-                v["asr_loading"] = False
-                v["asr_ready"] = bool(ok)
-                if not ok:
-                    v["asr_error"] = self.asr.error or "模型加载失败"
+                for v in (self.st.voice, self.st.doubao_voice):
+                    v["asr_loading"] = False
+                    v["asr_ready"] = bool(ok)
+                    if not ok:
+                        v["asr_error"] = self.asr.error or "模型加载失败"
 
         threading.Thread(target=_load, daemon=True).start()
 
@@ -957,21 +980,25 @@ class Hub(threading.Thread):
                     checkin = bool(self.st.settings.get("auto_db_checkin", True))
                 self._db_request(checkin)
             elif ev == "voice_start":
+                target = pm.normalize_voice_target(pl)
+                self._voice_target = target
                 with self.st.lock:
-                    v = self.st.voice
+                    v = self._vstate(target)
                     v.update({"recording": True, "state": "recording", "text": "", "err": ""})
-                ulog("[设备] 开始录音…")
+                ulog("[设备] 开始录音（%s）…" % pm.voice_target_label(target))
             elif ev == "voice_cancel":
+                target = self._voice_target
                 with self.st.lock:
-                    v = self.st.voice
+                    v = self._vstate(target)
                     v.update({"recording": False, "state": "idle", "text": "", "err": ""})
-                ulog("[设备] 已取消本次录音（已离开语音页）")
+                ulog("[设备] 已取消本次录音（已离开%s页）" % ("豆包语音助手" if target == "doubao" else "腾讯语音助手"))
             elif ev == "voice_end":
+                target = self._voice_target
                 with self.st.lock:
-                    self.st.voice["recording"] = False
+                    self._vstate(target)["recording"] = False
                 dur = len(pl) / 2.0 / pm.SAMPLE_RATE
-                ulog("[设备] 录音结束（%.1f 秒），开始识别…" % dur)
-                self.voice.submit(pl)
+                ulog("[设备] 录音结束（%.1f 秒，%s），开始识别…" % (dur, pm.voice_target_label(target)))
+                self.voice.submit(pl, target)
 
     # ---------- screenshot ----------
     def request_shot(self, quiet=False):
@@ -981,7 +1008,7 @@ class Hub(threading.Thread):
                 ulog("尚未连接设备，无法截图", "warn")
             return False
         with self.st.lock:
-            recording = self.st.voice["recording"]
+            recording = self.st.voice["recording"] or self.st.doubao_voice["recording"]
         if recording:
             if not quiet:
                 ulog("录音进行中，暂不截图", "warn")
@@ -1024,25 +1051,30 @@ class Hub(threading.Thread):
             self._shot_busy = False
 
     # ---------- say / voice injection ----------
-    def _say(self, text, auto_send):
+    def _say(self, text, auto_send, target="tencent"):
         text = (text or "").strip()
         if not text:
             return
+        target = pm.normalize_voice_target(target)
+        label = pm.voice_target_label(target)
         with self.st.lock:
-            self.st.voice["text"] = text
-            self.st.voice["state"] = "sending"
-        ulog("发送文字到 WorkBuddy: %s" % text)
+            v = self._vstate(target)
+            v["text"] = text
+            v["state"] = "sending"
+            v["err"] = ""
+        ulog("发送文字到 %s: %s" % (label, text))
         try:
-            pm.inject_to_workbuddy(text, auto_send=bool(auto_send))
+            pm.inject_to_app(text, target=target, auto_send=bool(auto_send))
             with self.st.lock:
-                self.st.voice["state"] = "sent"
-            ulog("已注入 WorkBuddy%s" % ("" if auto_send else "（仅粘贴，未回车）"), "ok")
+                self._vstate(target)["state"] = "sent"
+            ulog("已注入 %s%s" % (label, "" if auto_send else "（仅粘贴，未回车）"), "ok")
         except Exception as e:
             msg = pm._voice_err_zh(e)
             with self.st.lock:
-                self.st.voice["state"] = "error"
-                self.st.voice["err"] = msg
-            ulog("发送失败: %s（%s）" % (msg, e), "error")
+                v = self._vstate(target)
+                v["state"] = "error"
+                v["err"] = msg
+            ulog("发送失败（%s）: %s（%s）" % (label, msg, e), "error")
 
     # ---------- commands ----------
     def _drain_cmds(self, now):
@@ -1120,12 +1152,15 @@ class Hub(threading.Thread):
                     else:
                         threading.Thread(target=self._db_refresh_offline, args=(bool(cmd[1]),), daemon=True).start()
                 elif kind == "say":
-                    threading.Thread(target=self._say, args=(cmd[1], cmd[2]), daemon=True).start()
+                    target = cmd[3] if len(cmd) > 3 else "tencent"
+                    threading.Thread(target=self._say, args=(cmd[1], cmd[2], target), daemon=True).start()
                 elif kind == "shot":
                     self.request_shot(quiet=False)
                 elif kind == "settings":
                     with self.st.lock:
                         self.st.settings.update(cmd[1])
+                    if "auto_send" in cmd[1]:
+                        self.voice.auto_send = bool(cmd[1]["auto_send"])
                 elif kind == "flash":
                     self._start_flash(cmd[1])
                 elif kind == "clear_flash_log":
@@ -1537,6 +1572,7 @@ def build_state():
             "db_loading": STATE.db_loading,
             "db_info": pm.db_env_info(),
             "voice": dict(STATE.voice),
+            "doubao_voice": dict(STATE.doubao_voice),
             "preview": dict(STATE.preview),
             "wifi": {"devices": list(STATE.wifi.get("devices") or []),
                      "last_scan": STATE.wifi.get("last_scan", 0.0)},
@@ -1936,8 +1972,9 @@ class Handler(SimpleHTTPRequestHandler):
             if not text:
                 return self._json({"ok": False, "error": "empty text"}, 400)
             auto_send = _as_bool(body.get("auto_send"), True)
-            HUB.cmdq.put(("say", text[:500], auto_send))
-            return self._json({"ok": True})
+            target = pm.normalize_voice_target(body.get("target") or "tencent")
+            HUB.cmdq.put(("say", text[:500], auto_send, target))
+            return self._json({"ok": True, "target": target})
 
         if path == "/api/flash":
             if not isinstance(body, dict):

@@ -18,8 +18,8 @@ const pageIdx = computed(() => {
   const p = Number(pong.value.page)
   return Number.isFinite(p) && pong.value.page !== undefined ? p : -1
 })
-// 设备顶部页签顺序：硬盘（负一屏）在最左，其后 电脑监控 / 语音助手 / 积分签到 / 无线网络
-const pageOrder = [4, 0, 1, 2, 3]
+// 设备顶部页签顺序：硬盘（负一屏）在最左，其后 电脑监控 / 腾讯语音助手 / 豆包语音助手 / 签腾讯 / 豆包签到 / 无线网络
+const pageOrder = [4, 0, 1, 6, 2, 5, 3]
 
 const selectedPort = ref('')
 watch(
@@ -201,9 +201,9 @@ onMounted(() => { refreshAppInfo() })
 
           <div class="row mt-12">
             <span class="text-faint" style="font-size:12px">模拟按键</span>
-            <button class="btn sm ghost" title="K2 电脑监控" @click="sendKey('k2', 'K2')"><span class="keycap">K2</span> 电脑监控</button>
-            <button class="btn sm ghost" title="K1 语音助手" @click="sendKey('k1', 'K1')"><span class="keycap">K1</span> 语音助手</button>
-            <button class="btn sm ghost" title="K0 积分签到" @click="sendKey('k0', 'K0')"><span class="keycap">K0</span> 积分签到</button>
+            <button class="btn sm ghost" title="K2 上一屏" @click="sendKey('k2', 'K2')"><span class="keycap">K2</span> 上一屏</button>
+            <button class="btn sm ghost" title="K1 腾讯语音助手" @click="sendKey('k1', 'K1')"><span class="keycap">K1</span> 腾讯语音助手</button>
+            <button class="btn sm ghost" title="K0 下一屏" @click="sendKey('k0', 'K0')"><span class="keycap">K0</span> 下一屏</button>
             <span class="text-faint" style="font-size:11.5px">远程触发设备端按键逻辑</span>
           </div>
         </div>
@@ -363,11 +363,11 @@ onMounted(() => { refreshAppInfo() })
         <div class="card">
           <div class="card-head"><div class="card-title">设备按键与触摸</div></div>
           <div class="info-list">
-            <div class="info-row"><span class="k"><span class="keycap">K2</span> 电脑监控</span><span class="v">切换到监控页（AW9523B P0_1）</span></div>
-            <div class="info-row"><span class="k"><span class="keycap">K1</span> 语音助手</span><span class="v">切到语音页并开始 / 结束说话（P0_0）</span></div>
-            <div class="info-row"><span class="k"><span class="keycap">K0</span> 积分签到</span><span class="v">切到积分页并刷新 / 自动签到（GPIO0）</span></div>
+            <div class="info-row"><span class="k"><span class="keycap">K2</span> 上一屏</span><span class="v">上一页（AW9523B P0_1）</span></div>
+            <div class="info-row"><span class="k"><span class="keycap">K1</span> 腾讯语音助手</span><span class="v">任意页面按 K1 → 切到腾讯语音助手并开始 / 结束说话；在豆包语音助手页按 K1 则录音给豆包语音助手（P0_0）</span></div>
+            <div class="info-row"><span class="k"><span class="keycap">K0</span> 下一屏</span><span class="v">下一页（GPIO0）</span></div>
             <div class="info-row"><span class="k"><span class="keycap">RES</span> 硬件复位</span><span class="v">直连芯片复位脚，软件不可拦截（保持预留）</span></div>
-            <div class="info-row"><span class="k">触摸屏</span><span class="v">顶部页签点击切页；左右滑动切换；语音页点击说话</span></div>
+            <div class="info-row"><span class="k">触摸屏</span><span class="v">顶部 7 段页签点击切页；左右滑动切换；腾讯 / 豆包语音助手页点击说话</span></div>
           </div>
         </div>
       </div>

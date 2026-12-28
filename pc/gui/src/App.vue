@@ -17,7 +17,8 @@ const ALL_TABS = [
   { id: 'overview', label: '设备概览' },
   { id: 'wifi', label: '无线网络' },
   { id: 'monitor', label: '电脑监控' },
-  { id: 'voice', label: '语音助手' },
+  { id: 'voice', label: '腾讯语音助手' },
+  { id: 'doubao_voice', label: '豆包语音助手' },
   { id: 'wb', label: '签腾讯' },
   { id: 'db', label: '豆包签到' },
   { id: 'screen', label: '息屏设置' },
@@ -214,8 +215,8 @@ function badge(id) {
     if (ws.state === 'noconf') return { text: '未配网', cls: 'warn' }
     return null
   }
-  if (id === 'voice') {
-    const v = snap.value?.voice
+  if (id === 'voice' || id === 'doubao_voice') {
+    const v = snap.value?.[id === 'doubao_voice' ? 'doubao_voice' : 'voice']
     if (!v) return null
     if (v.recording) return { text: '录音中', cls: 'warn' }
     if (v.state === 'thinking' || v.state === 'sending') return { text: '处理中', cls: 'warn' }
@@ -319,7 +320,7 @@ function switchTab(id) {
           <svg v-if="t.id === 'overview'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg>
           <svg v-else-if="t.id === 'wifi'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 9a15 15 0 0 1 19 0"/><path d="M5.8 12.6a10 10 0 0 1 12.4 0"/><path d="M9.2 16.1a5 5 0 0 1 5.6 0"/><circle cx="12" cy="19.4" r="0.9" fill="currentColor"/></svg>
           <svg v-else-if="t.id === 'monitor'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l4.5-5 4 3.2L15.5 9 21 13"/><path d="M3 4v16h18"/></svg>
-          <svg v-else-if="t.id === 'voice'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>
+          <svg v-else-if="t.id === 'voice' || t.id === 'doubao_voice'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>
           <svg v-else-if="t.id === 'wb'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.6 6.1.8-4.5 4.2 1.2 6L12 16.8 6.6 19.6l1.2-6L3.3 9.4l6.1-.8L12 3Z"/></svg>
           <svg v-else-if="t.id === 'db'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H12l-4.5 3.6V16H6.5A2.5 2.5 0 0 1 4 13.5Z"/><path d="M8.5 8.5h7M8.5 11.5h4.5"/></svg>
           <svg v-else-if="t.id === 'screen'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"/></svg>
@@ -350,7 +351,7 @@ function switchTab(id) {
         <div class="sidebar-foot">
           <b>快捷键说明</b><br />
           K0 下一屏 · K2 上一屏<br />
-          K1 语音助手 · 设备 6 页<br />
+          K1 腾讯 / 豆包语音助手 · 设备 7 页<br />
           触摸可点页签或滑动切换
         </div>
       </aside>
@@ -379,7 +380,8 @@ function switchTab(id) {
             <OverviewTab v-if="state.tab === 'overview'" class="tab-enter" />
             <WifiTab v-else-if="state.tab === 'wifi'" class="tab-enter" />
             <MonitorTab v-else-if="state.tab === 'monitor'" class="tab-enter" />
-            <VoiceTab v-else-if="state.tab === 'voice'" class="tab-enter" />
+            <VoiceTab v-else-if="state.tab === 'voice'" target="tencent" class="tab-enter" />
+            <VoiceTab v-else-if="state.tab === 'doubao_voice'" target="doubao" class="tab-enter" />
             <WbTab v-else-if="state.tab === 'wb'" class="tab-enter" />
             <DbTab v-else-if="state.tab === 'db'" class="tab-enter" />
             <ScreenTab v-else-if="state.tab === 'screen'" class="tab-enter" />

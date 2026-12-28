@@ -13,7 +13,7 @@
 
 ## 2. 仓库与提交状态（重要）
 
-远端 `https://github.com/WanYiFeng/box3-pc-monitor.git`。**2026-12-28 18:1x 已成功推送到远端 `main`**（`f9ee085..d07e4e1`，含 LFS 大文件 7 个约 876 MB），本地 `main` 与 `origin/main` 已同步；此前因网络连不上 github.com 积压的 v1.5.5～v1.6.1 提交已全部上云。最近提交：
+远端 `https://github.com/WanYiFeng/box3-pc-monitor.git`。**2026-12-28 18:1x 已成功推送到远端 `main`**（`f9ee085..d07e4e1`，含 LFS 大文件 7 个约 876 MB）；随后又推送了 `e8a2fe6`（HANDOFF）与 **2026-12-28 晚的 v1.5.22 / v1.7.0 双语音助手提交（见 4.7，推送后最新提交以 `git log -1` 为准）**。此前因网络连不上 github.com 积压的 v1.5.5～v1.6.1 提交已全部上云。最近提交：
 
 ```
 1558704 feat: v1.6.1 控制台 豆包签到同时自动领取累计获得额度里程碑奖励
@@ -131,6 +131,15 @@ fb56599 build: 重新打包桌面控制台 dist/BOX3Console.exe (v1.6.0, uac_adm
 - 已现场点击领取：页面累计 800→1000，可用总额度 2942→3142（赠送 800→1000）。里程碑还有 2000→+500、5000→+1300 两档，以后签到跨档同样要手动点，故做进自动化。
 - 代码：`pc/doubao_checkin.py` 新增 `_JS_MILESTONES` / `_JS_CLICK_MILESTONE` / `_available_milestones()` / `_claim_milestones()`；`_probe_checkin()` 在 `do_checkin=True` 时（含今日已签到的普通刷新）逐个点击可领里程碑并回读确认，领取后刷新额度页；`db_snapshot()` 本次只领了累计奖励时 `status = "领取累计奖励 +N"`（日志另有 `豆包签到: 领取累计奖励 500 档 (额外领 200 点额度)`）。控制台版本 1.6.0→**1.6.1**，已重新打包 dist/BOX3Console.exe 并复制到桌面重启验证。
 - 注意：仅当控制台在运行（且未 `--no-checkin` / `auto_db_checkin` 开启）时才会自动签到+领累计奖励；PC 关机期间不会触发，开机会自动补签。
+
+### 4.7 双语音助手：腾讯语音助手 + 豆包语音助手（固件 v1.5.22 / 控制台 v1.7.0，2026-12-28）
+- 需求：① 原「语音助手」改名「腾讯语音助手」；② 参考它新增「豆包工作语音助手」（简称「豆包语音助手」），识别文字注入 **豆包工作 DoubaoWork** 当前会话。
+- 固件：`UI_PAGE_COUNT` 6→7，新增 `UI_PAGE_DOUBAO_VOICE = 6`（`UI_PAGE_VOICE=1` 标题「腾讯语音助手」紫色，页 6 标题「豆包语音助手」橙色 `C_ORANGE`）；顶栏 7 段（宽 10 间距 3，整组居中），`k_tab_order = 硬盘/监控/腾讯语音/豆包语音/签腾讯/豆包/无线`，`k_page_ring = 监控→腾讯语音→豆包语音→签腾讯→豆包签到→无线→硬盘`；`render_voice()` 两页共用（按 `U.page` 切换标题/配色/文案），新增 `ui_set_voice_page()` 与 `U.vpage` 只让发起页显示当前会话的状态/错误；`voice_start(connected, now_us, page)`：页 6 发 `VOICE_START doubao\n`，其他页发裸 `VOICE_START\n`；K1 在页 6 → 豆包，其余页 → 切页 1 并录音给 WorkBuddy；识别中按 K1 回到 `s_voice_page`；录音中离开 `s_voice_page` 仍 `voice_cancel()` 发 `VOICE_CANCEL`；离开页不影响 THINKING。`ui_tap` 两个语音页都返回 `UI_ACT_TOGGLE_VOICE`。等待页/启动副标题文案更新。版本 `firmware/CMakeLists.txt` → 1.5.22。
+- 控制台后端 `pc/pcmon.py`：`normalize_voice_target`/`voice_target_label`（`tencent`/`doubao`，兼容 `doubao_voice/doubaowork/豆包` 等别名）；`_find_app_windows(prefixes)` 只取可见、有标题、类名 `Chrome_WidgetWin_1` 的窗口（DoubaoWork 有个无标题辅助可见窗口，必须排除；主窗标题形如「xxx - 豆包工作」），`_find_workbuddy_windows()` / `_find_doubao_windows()`；`inject_to_app(text, target=..., auto_send=...)`，`inject_to_workbuddy()` 兼容别名；错误码 `DOUBAO WINDOW NOT FOUND`/`CANNOT FOCUS DOUBAO` → 「未找到豆包工作窗口」/「无法切换到豆包工作窗口」；`Link._handle_line` 识别 `VOICE_START` 与 `VOICE_START <target>`，`voice_start` 事件 payload 为目标字符串；`VoiceWorker.submit(pcm, target)` 每次录音独立目标，回调签名改为 `on_text(target,text)` / `on_state(target,state,detail)`，日志 `语音识别[WorkBuddy|豆包工作]`；CLI 新增 `--say-target tencent|doubao`，`cmd_monitor` 跟踪 `VOICE_START` 目标。
+- 控制台服务 `pc/box3_hub_gui.py`：`APP_VERSION=1.7.0`；`_new_voice_state()` 生成两份状态 `state.voice` + `state.doubao_voice`；`_vstate(target)` 取对应状态；`_init_asr` 同时更新两份的模型字段；`/api/state` 输出 `doubao_voice`；`/api/voice/say` 接受 `target`（默认 tencent）；设备事件按 `self._voice_target` 更新/取消对应状态；自动预览与截图互斥判断两份 `recording`；`settings` 更新同步 `VoiceWorker.auto_send`（修复之前运行中切“自动发送”不生效）；`PAGE_NAMES` 1=腾讯语音助手、6=豆包语音助手；`CONSOLE_TABS` 在 `voice` 后新增 `doubao_voice`；`_sanitize_tabs` 对旧 `tab_layout.json` 缺失的新页签按其默认前驱页签之后插入。
+- 前端：`VoiceTab.vue` 增加 `target` prop（`tencent`/`doubao`）复用全部卡片、状态机、文字测试与设备操作说明；`store.js` `say(text, autoSend, target)`；`App.vue` 页签 `voice` 改名「腾讯语音助手」并新增 `doubao_voice`「豆包语音助手」（角标按各自状态、页脚 7 页）；`OverviewTab.vue` 快捷页 `[4,0,1,6,2,5,3]`、K1 改名腾讯语音助手、按键说明更新；`format.js` `PAGE_NAMES`/`PAGE_ACCENTS` 更新为 7 页；`style.css` 加 `--orange/--blue` 与 `.quick-pages button.on.blue/.orange`、`auto-fit` 栅格。已 `npm run build`（`index-XCQz0jD4.js`）。
+- 构建/验证：固件 `idf.py build`（bin 0x14d630）→ 停 EXE → `idf.py -p COM11 flash` 成功；`--clean` 重建 PyInstaller onefile（129,867,326 B）→ 复制桌面 `BOX3Console.exe` → `Start-Process ... -ArgumentList '--silent' -Verb RunAs` 启动；`/api/state`：`version=1.7.0 fw=1.5.22`、`voice/doubao_voice.asr_ready=True`、`device.pages` 含 6=豆包语音助手。页面 1/6 真机截图保存为 `screenshots/42_device_tencent_voice.png`、`43_device_doubao_voice.png`、`44_device_doubao_sent.png`。端到端：页 6 模拟 K1 → `doubao_voice.recording=True`、`voice.recording=False`；再按 → 识别 → `已注入 豆包工作` → `doubao_voice.state=sent`；监控页 K1 → page=1、`voice.recording=True`；切到页 6 → `已取消本次录音（已离开腾讯语音助手页）`、`voice.state=idle`。注：验证时实际向豆包工作当前会话发送了几条极短测试识别词（“第二”“三星”等），如介意可在对话里撤回/删除。
+- 坑：重建 EXE 后若行为仍像旧代码，确认旧 EXE 进程确实已退出（`taskkill /F /IM BOX3Console.exe` 需提权）并用 `PyInstaller --clean`（`PYTHONPYCACHEPREFIX` 指向 sandbox 缓存目录，仓库 `pc/__pycache__` 里也可能有旧 pyc）；本次清掉 `pc/__pycache__` + `--clean` 重建后新逻辑生效。
 
 ## 5. 遗留 / 下一步（按优先级）
 

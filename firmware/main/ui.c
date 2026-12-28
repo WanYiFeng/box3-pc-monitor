@@ -1,14 +1,15 @@
 /* ui.c - hand-drawn 320x240 Chinese dashboard for the BOX3 PC monitor.
  *
- * Six pages (tap the top tabs, swipe left/right, or press K2/K1/K0):
- *   page 0  电脑监控  - 顶部下载/上传网速，处理器/显卡/内存/显存四卡片，连接状态
- *   page 1  语音助手  - 麦克风状态、音量柱、中文字幕，点击说话
- *   page 2  签腾讯    - WorkBuddy(腾讯) 剩余积分、连续签到、今日签到、同步按钮
- *   page 3  无线网络  - WiFi 扫描列表、屏幕键盘输入密码、连接状态、忘记网络
- *   page 4  硬盘      - "负一屏"，位于电脑监控左侧：每屏 6 块硬盘的容量占用 +
- *                       读取/写入速度，超过 6 块时上下滑动翻页（右侧滚动条 + 标题页码）
- *   page 5  豆包签到  - 豆包工作累计获得额度、每日签到奖励、今日签到状态、同步按钮
- * Keys: K0 = next page, K2 = previous page, K1 = voice assistant (RES is hardware reset).
+ * Seven pages (tap the top tabs, swipe left/right, or press K2/K1/K0):
+ *   page 0  电脑监控      - 顶部下载/上传网速，处理器/显卡/内存/显存四卡片，连接状态
+ *   page 1  腾讯语音助手  - 麦克风状态、音量柱、中文字幕，点击说话（WorkBuddy）
+ *   page 6  豆包语音助手  - 同语音页，识别文字发送到豆包工作 DoubaoWork
+ *   page 2  签腾讯        - WorkBuddy(腾讯) 剩余积分、连续签到、今日签到、同步按钮
+ *   page 3  无线网络      - WiFi 扫描列表、屏幕键盘输入密码、连接状态、忘记网络
+ *   page 4  硬盘          - "负一屏"，位于电脑监控左侧：每屏 6 块硬盘的容量占用 +
+ *                           读取/写入速度，超过 6 块时上下滑动翻页（右侧滚动条 + 标题页码）
+ *   page 5  豆包签到      - 豆包工作累计获得额度、每日签到奖励、今日签到状态、同步按钮
+ * Keys: K0 = next page, K2 = previous page, K1 = voice (resets page-specific).
  * All labels are Chinese. Digits / units (%, GB, MB/s) keep the bitmap fonts
  * in fonts.c; Chinese glyphs are 16x16 1-bit SimSun in fonts_cjk.c.
  */
@@ -48,6 +49,7 @@ static inline uint16_t rgb(unsigned r, unsigned g, unsigned b)
 #define C_PINK     rgb(244, 114, 182)
 #define C_RED      rgb(248, 113, 113)
 #define C_BLUE     rgb(96, 165, 250)
+#define C_ORANGE   rgb(251, 146, 60)   /* 豆包语音助手 */
 
 static inline uint16_t mix565(uint16_t dst, uint16_t src, uint32_t a)
 {
@@ -512,17 +514,19 @@ static void draw_mic(int cx, int cy, uint16_t c, uint32_t a)
 
 /* visual tab order on screen: 硬盘 (负一屏) is the leftmost tab, then 电脑监控 ... */
 static const ui_page_t k_tab_order[UI_PAGE_COUNT] = {
-    UI_PAGE_DISK, UI_PAGE_MONITOR, UI_PAGE_VOICE, UI_PAGE_WB, UI_PAGE_DB, UI_PAGE_WIFI
+    UI_PAGE_DISK, UI_PAGE_MONITOR, UI_PAGE_VOICE, UI_PAGE_DOUBAO_VOICE,
+    UI_PAGE_WB, UI_PAGE_DB, UI_PAGE_WIFI
 };
 /* circular swipe order (K0/K2, swipe, next-page): matches the on-screen tabs
  * from 电脑监控 rightwards, wrapping 无线网络 -> 硬盘 -> 电脑监控 */
 static const ui_page_t k_page_ring[UI_PAGE_COUNT] = {
-    UI_PAGE_MONITOR, UI_PAGE_VOICE, UI_PAGE_WB, UI_PAGE_DB, UI_PAGE_WIFI, UI_PAGE_DISK
+    UI_PAGE_MONITOR, UI_PAGE_VOICE, UI_PAGE_DOUBAO_VOICE,
+    UI_PAGE_WB, UI_PAGE_DB, UI_PAGE_WIFI, UI_PAGE_DISK
 };
 static void draw_pager(int active)
 {
-    const uint16_t cols[UI_PAGE_COUNT] = { C_PINK, C_CYAN, C_VIOLET, C_GREEN, C_BLUE, C_AMBER };
-    const int w = 12, h = 4, gap = 4;
+    const uint16_t cols[UI_PAGE_COUNT] = { C_PINK, C_CYAN, C_VIOLET, C_ORANGE, C_GREEN, C_BLUE, C_AMBER };
+    const int w = 10, h = 4, gap = 3;
     int total = UI_PAGE_COUNT * w + (UI_PAGE_COUNT - 1) * gap;
     int x0 = (UI_W - total) / 2, y = 11;
     for (int i = 0; i < UI_PAGE_COUNT; i++) {
@@ -535,7 +539,8 @@ static void draw_pager(int active)
 static const char *page_title(ui_page_t p)
 {
     switch (p) {
-    case UI_PAGE_VOICE: return "语音助手";
+    case UI_PAGE_VOICE:        return "腾讯语音助手";
+    case UI_PAGE_DOUBAO_VOICE: return "豆包语音助手";
     case UI_PAGE_WB:    return "签腾讯";
     case UI_PAGE_DB:    return "豆包签到";
     case UI_PAGE_WIFI:  return "无线网络";
@@ -547,7 +552,8 @@ static const char *page_title(ui_page_t p)
 static uint16_t page_accent(ui_page_t p)
 {
     switch (p) {
-    case UI_PAGE_VOICE: return C_VIOLET;
+    case UI_PAGE_VOICE:        return C_VIOLET;
+    case UI_PAGE_DOUBAO_VOICE: return C_ORANGE;
     case UI_PAGE_WB:    return C_GREEN;
     case UI_PAGE_DB:    return C_BLUE;
     case UI_PAGE_WIFI:  return C_AMBER;
@@ -624,8 +630,9 @@ typedef struct {
     bool       splash;
     float      cpu, gpu, ram, vram, net_rx, net_tx;
 
-    /* voice page */
+    /* voice pages (腾讯语音助手 / 豆包语音助手 share one session state) */
     ui_voice_state_t vstate;
+    ui_page_t  vpage;             /* page that started the current session */
     char       vtext[VTEXT_MAX];
     int        vsecs;
     float      vlevel, vlevel_tgt;
@@ -740,7 +747,7 @@ static void render_splash(int64_t now_ms)
 
     fill_rrect(140, 64, 40, 4, 2, C_CYAN, 255);
     draw_mixed_center(160, 80, &font_lg, C_TXT, 255, "桌面助手");
-    draw_mixed_center(160, 108, &font_sm, C_DIM, 255, "电脑监控 · 语音助手 · 签腾讯");
+    draw_mixed_center(160, 108, &font_sm, C_DIM, 255, "电脑监控 · 双语音助手 · 签腾讯");
 
     int phase = (int)((now_ms / 80) % 12);
     for (int i = 0; i < 4; i++) {
@@ -819,7 +826,7 @@ static void render_wait(int64_t now_ms)
         draw_mixed_center(160, 172, &font_sm, C_FAINT, 255, "连接 WiFi 后无需数据线即可连接电脑");
     }
 
-    draw_mixed_center(160, 204, &font_sm, C_DIM, 255, "K2 上一页   K1 语音助手   K0 下一页");
+    draw_mixed_center(160, 204, &font_sm, C_DIM, 255, "K2 上一页   K1 腾讯语音   K0 下一页");
     draw_mixed_center(160, 220, &font_sm, C_FAINT, 255, "左右滑动或点击顶部切换页面");
 }
 
@@ -1083,28 +1090,34 @@ static void voice_bars_step(float lvl, float dt_s)
 
 static void render_voice(int64_t now_ms)
 {
+    const bool is_db = (U.page == UI_PAGE_DOUBAO_VOICE);
+    const char *title = is_db ? "豆包语音助手" : "腾讯语音助手";
+    const uint16_t accent = is_db ? C_ORANGE : C_VIOLET;
+    /* the shared session state is only shown on the page that owns it */
+    const ui_voice_state_t vs = (U.vpage == U.page) ? U.vstate : UI_VOICE_IDLE;
     char mainbuf[40];
     fill_rect(0, 0, UI_W, UI_H, C_BG, 255);
-    draw_top("语音助手", C_VIOLET, 1);
+    draw_top(title, accent, (int)U.page);
 
     /* smaller disc so the status text below has room to breathe */
     const int cx = 160, cy = 74, R = 28;
     uint16_t col = C_DIM;
     const char *main_t = "点击说话";
     const char *hint = "按 K1 键或点击屏幕开始";
-    const char *card_t = "说话 · 识别 · 发送到对话";
+    const char *card_t = is_db ? "说话 · 识别 · 发送到豆包工作"
+                               : "说话 · 识别 · 发送到 WorkBuddy";
     bool show_mic = true;
 
-    switch (U.vstate) {
+    switch (vs) {
     case UI_VOICE_LISTENING:
         col = C_CYAN;
         snprintf(mainbuf, sizeof(mainbuf), "正在聆听 %d 秒", U.vsecs);
         main_t = mainbuf;
         hint = "再按一下或点击屏幕结束";
-        card_t = "正在录音，请说话";
+        card_t = is_db ? "正在录音，将发送到豆包工作" : "正在录音，将发送到 WorkBuddy";
         break;
     case UI_VOICE_THINKING:
-        col = C_VIOLET;
+        col = accent;
         main_t = "正在识别...";
         hint = "本地识别，请稍候";
         card_t = "正在识别语音";
@@ -1112,8 +1125,8 @@ static void render_voice(int64_t now_ms)
     case UI_VOICE_SENT:
         col = C_GREEN;
         main_t = "已发送";
-        hint = "文字已送入当前对话";
-        card_t = "已发送到当前对话";
+        hint = is_db ? "文字已送入豆包工作当前对话" : "文字已送入 WorkBuddy 当前对话";
+        card_t = is_db ? "已发送到豆包工作" : "已发送到 WorkBuddy";
         show_mic = false;
         break;
     case UI_VOICE_ERROR:
@@ -1124,7 +1137,7 @@ static void render_voice(int64_t now_ms)
         show_mic = false;
         break;
     default:
-        col = C_VIOLET;
+        col = accent;
         break;
     }
     if (!U.mic_ok) {
@@ -1139,7 +1152,7 @@ static void render_voice(int64_t now_ms)
     fill_circle(cx, cy, (float)R, C_CARD, 255);
     draw_ring(cx, cy, (float)R, 3.0f, C_TRACK, 255);
 
-    if (U.mic_ok && U.vstate == UI_VOICE_LISTENING) {
+    if (U.mic_ok && vs == UI_VOICE_LISTENING) {
         for (int k = 0; k < 3; k++) {
             float t = fmodf((float)(now_ms % 2100) / 2100.0f + (float)k / 3.0f, 1.0f);
             float rr = (float)R + t * 10.0f;
@@ -1149,17 +1162,17 @@ static void render_voice(int64_t now_ms)
         draw_ring(cx, cy, (float)R, 3.0f, C_CYAN, 255);
         uint32_t glow = (uint32_t)(18.0f + U.vlevel * 52.0f);
         fill_circle(cx, cy, (float)(R - 3), C_CYAN, glow);
-    } else if (U.mic_ok && U.vstate == UI_VOICE_THINKING) {
-        draw_spinner(cx, cy, (float)R, now_ms, C_VIOLET);
+    } else if (U.mic_ok && vs == UI_VOICE_THINKING) {
+        draw_spinner(cx, cy, (float)R, now_ms, accent);
     } else {
-        draw_ring(cx, cy, (float)R, 3.0f, col, (U.vstate == UI_VOICE_IDLE && U.mic_ok) ? 150 : 255);
+        draw_ring(cx, cy, (float)R, 3.0f, col, (vs == UI_VOICE_IDLE && U.mic_ok) ? 150 : 255);
     }
 
     /* center icon */
     if (show_mic) {
-        uint16_t mc = U.vstate == UI_VOICE_IDLE ? C_DIM : col;
+        uint16_t mc = vs == UI_VOICE_IDLE ? C_DIM : col;
         draw_mic(cx, cy + 5, mc, 255);
-    } else if (U.vstate == UI_VOICE_SENT && U.mic_ok) {
+    } else if (vs == UI_VOICE_SENT && U.mic_ok) {
         draw_thick_line(cx - 12, cy, cx - 4, cy + 9, 4.5f, C_GREEN);
         draw_thick_line(cx - 4, cy + 9, cx + 13, cy - 10, 4.5f, C_GREEN);
     } else {
@@ -1174,12 +1187,12 @@ static void render_voice(int64_t now_ms)
         int bh;
         uint16_t bc;
         uint32_t ba;
-        if (U.vstate == UI_VOICE_LISTENING && U.mic_ok) {
+        if (vs == UI_VOICE_LISTENING && U.mic_ok) {
             bh = 4 + (int)(s_bar_lvl[i] * (float)(maxh - 4) + 0.5f);
-            bc = lvl > 0.62f ? C_VIOLET : C_CYAN;
+            bc = lvl > 0.62f ? accent : C_CYAN;
             ba = 255;
         } else {
-            bh = (U.vstate == UI_VOICE_THINKING) ? 3 : 2;
+            bh = (vs == UI_VOICE_THINKING) ? 3 : 2;
             bc = U.mic_ok ? C_DIM : C_FAINT;
             ba = 120;
         }
@@ -1190,14 +1203,14 @@ static void render_voice(int64_t now_ms)
     }
 
     /* state text */
-    uint16_t mcol = (U.vstate == UI_VOICE_IDLE && U.mic_ok) ? C_TXT : col;
-    if (U.mic_ok && U.vstate == UI_VOICE_IDLE) mcol = C_TXT;
+    uint16_t mcol = (vs == UI_VOICE_IDLE && U.mic_ok) ? C_TXT : col;
+    if (U.mic_ok && vs == UI_VOICE_IDLE) mcol = C_TXT;
     draw_mixed_center(160, 135, &font_lg, mcol, 255, main_t);
     draw_mixed_center(160, 157, &font_sm, C_DIM, 255, hint);
 
     /* subtitle / transcript card */
     draw_card(10, 185, 300, 47, 10);
-    if (U.vtext[0]) {
+    if (U.vtext[0] && vs != UI_VOICE_IDLE) {
         draw_wrapped(20, 190, 280, 20, &font_md, C_TXT, 255, U.vtext, 2);
     } else {
         draw_mixed_center(160, 200, &font_sm, C_FAINT, 255, card_t);
@@ -1829,6 +1842,7 @@ void ui_init(uint16_t *fb, uint16_t *shadow)
     U.boot_ms = -1;
     U.splash = true;
     U.vstate = UI_VOICE_IDLE;
+    U.vpage = UI_PAGE_VOICE;
     U.dirty = true;
     U.anim = 8;
     U.wb.daily = 100;
@@ -1973,7 +1987,7 @@ ui_action_t ui_tap(int x, int y)
     U.dirty = true;
     U.anim = 6;
     if (y < 29) {
-        /* top bar: six page tabs (left to right = 硬盘/监控/语音/签腾讯/豆包/网络) */
+        /* top bar: seven page tabs (left to right = 硬盘/监控/腾讯语音/豆包语音/签腾讯/豆包签到/网络) */
         int idx = x / (UI_W / UI_PAGE_COUNT);
         if (idx < 0) idx = 0;
         if (idx >= UI_PAGE_COUNT) idx = UI_PAGE_COUNT - 1;
@@ -1987,6 +2001,7 @@ ui_action_t ui_tap(int x, int y)
     }
     switch (U.page) {
     case UI_PAGE_VOICE:
+    case UI_PAGE_DOUBAO_VOICE:
         return UI_ACT_TOGGLE_VOICE;
     case UI_PAGE_WB:
         if (!U.wb.loading) return UI_ACT_WB_REFRESH;
@@ -2057,6 +2072,16 @@ void ui_set_voice(ui_voice_state_t st, const char *text, int seconds)
     U.anim = 6;
 }
 
+void ui_set_voice_page(ui_page_t page)
+{
+    if (page != UI_PAGE_VOICE && page != UI_PAGE_DOUBAO_VOICE) page = UI_PAGE_VOICE;
+    if (U.vpage != page) {
+        U.vpage = page;
+        U.dirty = true;
+        U.anim = 6;
+    }
+}
+
 void ui_set_voice_level(float rms)
 {
     float lvl = rms / 1200.0f;
@@ -2121,8 +2146,10 @@ bool ui_frame(const ui_stats_t *st, bool connected, int64_t now_ms, float dt_s)
     }
 
     /* redraw only when something changed or an animation is running */
+    bool voice_page = (U.page == UI_PAGE_VOICE || U.page == UI_PAGE_DOUBAO_VOICE);
+    bool voice_active = voice_page && U.vpage == U.page;
     bool need = U.dirty || (U.anim > 0) || splash || !live
-             || (U.page == UI_PAGE_VOICE &&
+             || (voice_active &&
                  (U.vstate == UI_VOICE_LISTENING || U.vstate == UI_VOICE_THINKING))
              || (U.page == UI_PAGE_WB && U.wb.loading)
              || (U.page == UI_PAGE_DB && U.db.loading)
@@ -2130,7 +2157,7 @@ bool ui_frame(const ui_stats_t *st, bool connected, int64_t now_ms, float dt_s)
                  (U.net.scanning || U.net.state == NET_STATE_CONNECTING ||
                   U.wview == WVIEW_CONNECTING));
     if (U.anim > 0) U.anim--;
-    if (U.page == UI_PAGE_VOICE && U.vstate == UI_VOICE_LISTENING && U.mic_ok) {
+    if (voice_active && U.vstate == UI_VOICE_LISTENING && U.mic_ok) {
         voice_bars_step(U.vlevel, dt_s);
     }
     if (!need) return false;
@@ -2143,7 +2170,8 @@ bool ui_frame(const ui_stats_t *st, bool connected, int64_t now_ms, float dt_s)
         render_wait(now_ms);
     } else {
         switch (U.page) {
-        case UI_PAGE_VOICE: render_voice(now_ms); break;
+        case UI_PAGE_VOICE:        render_voice(now_ms); break;
+        case UI_PAGE_DOUBAO_VOICE: render_voice(now_ms); break;
         case UI_PAGE_WB:    render_wb(now_ms);    break;
         case UI_PAGE_DB:    render_db(now_ms);    break;
         case UI_PAGE_DISK:  render_disk(&U.st, now_ms); break;

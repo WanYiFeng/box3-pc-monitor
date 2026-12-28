@@ -49,10 +49,12 @@ typedef struct {
     uint32_t seq;               /* increments on every received packet */
 } ui_stats_t;
 
-/* pages in swipe order: monitor -> voice -> wb -> db -> wifi -> disk -> monitor.
+/* pages in swipe order: monitor -> voice (腾讯语音助手) -> doubao voice
+ * (豆包语音助手) -> wb -> db -> wifi -> disk -> monitor.
  * UI_PAGE_DISK (4) is the "negative one screen": sitting to the LEFT of 电脑监控,
  * swipe right on the monitor page (or tap the leftmost top tab) to reach it.
- * UI_PAGE_DB (5) is 豆包签到, shown right after 签腾讯 (wb) on the screen. */
+ * UI_PAGE_DB (5) is 豆包签到, shown right after 签腾讯 (wb) on the screen.
+ * UI_PAGE_DOUBAO_VOICE (6) is 豆包语音助手 (speech -> ASR -> DoubaoWork). */
 typedef enum {
     UI_PAGE_MONITOR = 0,
     UI_PAGE_VOICE = 1,
@@ -60,7 +62,8 @@ typedef enum {
     UI_PAGE_WIFI = 3,
     UI_PAGE_DISK = 4,
     UI_PAGE_DB = 5,
-    UI_PAGE_COUNT = 6,
+    UI_PAGE_DOUBAO_VOICE = 6,
+    UI_PAGE_COUNT = 7,
 } ui_page_t;
 
 typedef enum {
@@ -131,6 +134,9 @@ void ui_set_wb_loading(bool loading);
 void ui_set_db(const ui_db_t *db);
 void ui_set_db_loading(bool loading);
 void ui_set_voice(ui_voice_state_t st, const char *text, int seconds);
+/* which of the two voice pages owns the current session (so results only show
+ * on the page that started the recording) */
+void ui_set_voice_page(ui_page_t page);
 void ui_set_voice_level(float rms);
 void ui_set_mic_ok(bool ok);
 

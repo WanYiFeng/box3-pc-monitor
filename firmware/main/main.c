@@ -1,4 +1,4 @@
-/* main.c - BOX3 hub firmware (v1.5.21)
+/* main.c - BOX3 hub firmware (v1.5.22)
  *
  * Transports (same line protocol over all of them, replies go to the most
  * recently active one):
@@ -22,17 +22,19 @@
  *                VER fw=.. project=.. date=.. time=.. idf=.. keys=.. net=..,
  *                WIFI state=.. ip=.. rssi=.. scan=0|1 ble=.. has=0|1 ssid=<rest>,
  *                SHOT w h bytes + raw RGB565,
- *                WB_REQ, DB_REQ, VOICE_START, AUDIO <nbytes>\n + raw mono PCM (16k s16le),
+ *                WB_REQ, DB_REQ, VOICE_START [doubao], AUDIO <nbytes>\n + raw mono PCM (16k s16le),
  *                VOICE_END, VOICE_CANCEL (recording discarded, e.g. page switched)
  * Buttons / touch:
  *   K0 (GPIO0, BOOT)   -> next page
  *   K2 (AW9523B P0_1)  -> previous page (same as swipe left / right arrow)
- *   K1 (AW9523B P0_0)  -> voice assistant: jump to the voice page (if not
- *                         already there) and start recording; press again to
- *                         stop and send for recognition
+ *   K1 (AW9523B P0_0)  -> voice assistant: on the 豆包语音助手 page records for
+ *                         DoubaoWork (豆包工作); on every other page it jumps to
+ *                         the 腾讯语音助手 page (WorkBuddy) and starts recording;
+ *                         press again to stop and send for recognition
  *   RES                -> hardware reset pin (EN), not usable as a function key
- *   touch              -> tap tabs / swipe left-right to switch pages (5 pages:
- *                         电脑监控 -> 语音助手 -> 积分签到 -> 无线网络 -> 硬盘 -> back),
+ *   touch              -> tap tabs / swipe left-right to switch pages (7 pages:
+ *                         电脑监控 -> 腾讯语音助手 -> 豆包语音助手 -> 签腾讯 ->
+ *                         豆包签到 -> 无线网络 -> 硬盘 -> back),
  *                         vertical swipe scrolls the 硬盘 list (5 disks per screen),
  *                         tap to talk, sync, or operate the WiFi list + keyboard
  */
@@ -127,6 +129,7 @@ static QueueHandle_t s_evt_q;
 
 /* voice session: ui_task owns the state machine, audio_task owns capture + TX */
 static volatile int s_voice_state = UI_VOICE_IDLE;
+static volatile ui_page_t s_voice_page = UI_PAGE_VOICE;  /* 腾讯语音 or 豆包语音 */
 static volatile bool s_voice_stop_req;   /* ui_task asks audio_task to flush + send VOICE_END */
 static volatile bool s_voice_stop_ack;   /* audio_task confirms VOICE_END went out */
 static volatile float s_audio_level;     /* rms for the voice page bars */
@@ -711,16 +714,22 @@ static void voice_cancel(bool connected)
     if (connected) send_line("VOICE_CANCEL\n");
 }
 
-static void voice_start(bool connected, int64_t now_us)
+static void voice_start(bool connected, int64_t now_us, ui_page_t page)
 {
     if (!connected) return;
+    if (page != UI_PAGE_VOICE && page != UI_PAGE_DOUBAO_VOICE) page = UI_PAGE_VOICE;
     if (!audio_available()) {
+        ui_set_voice_page(page);
         s_voice_state = UI_VOICE_ERROR;
         ui_set_voice(UI_VOICE_ERROR, "麦克风不可用", 0);
         return;
     }
-    ui_set_page(UI_PAGE_VOICE);
-    send_line("VOICE_START\n");
+    s_voice_page = page;
+    ui_set_voice_page(page);
+    ui_set_page(page);
+    /* bare VOICE_START = 腾讯语音助手 (WorkBuddy); 豆包语音助手 appends target */
+    if (page == UI_PAGE_DOUBAO_VOICE) send_line("VOICE_START doubao\n");
+    else send_line("VOICE_START\n");
     s_voice_stop_req = false;
     s_voice_stop_ack = false;
     s_audio_level = 0.0f;
@@ -1065,8 +1074,8 @@ static void ui_task(void *arg)
             }
         }
 
-        /* leaving the voice page mid-recording throws the recording away */
-        if (s_voice_state == UI_VOICE_LISTENING && ui_get_page() != UI_PAGE_VOICE) {
+        /* leaving the active voice page mid-recording throws the recording away */
+        if (s_voice_state == UI_VOICE_LISTENING && ui_get_page() != s_voice_page) {
             voice_cancel(connected);
         }
 
@@ -1074,12 +1083,14 @@ static void ui_task(void *arg)
             if (s_voice_state == UI_VOICE_LISTENING) {
                 voice_stop(connected);
             } else if (s_voice_state == UI_VOICE_THINKING) {
-                /* busy recognising: just bring the voice page back to front */
-                ui_set_page(UI_PAGE_VOICE);
+                /* busy recognising: just bring the owning voice page back to front */
+                ui_set_page(s_voice_page);
             } else if (s_voice_state == UI_VOICE_IDLE || s_voice_state == UI_VOICE_SENT ||
                        s_voice_state == UI_VOICE_ERROR) {
-                ui_set_page(UI_PAGE_VOICE);
-                voice_start(connected, now_us);
+                /* K1 on the 豆包语音助手 page talks to DoubaoWork; elsewhere -> 腾讯语音 */
+                ui_page_t vp = (ui_get_page() == UI_PAGE_DOUBAO_VOICE)
+                             ? UI_PAGE_DOUBAO_VOICE : UI_PAGE_VOICE;
+                voice_start(connected, now_us, vp);
                 if (s_voice_state == UI_VOICE_LISTENING) voice_secs_shown = 0;
             }
         }

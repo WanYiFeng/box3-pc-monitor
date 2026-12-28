@@ -99,7 +99,7 @@ export const actions = {
   dbRefresh(checkin) { return request('/api/db/refresh', { checkin }) },
   wbLoginRefresh(openClient) { return request('/api/wb/login/refresh', { open_client: openClient !== false }) },
   wbLoginInfo() { return request('/api/wb/login', undefined, 'GET') },
-  say(text, autoSend) { return request('/api/voice/say', { text, auto_send: autoSend }) },
+  say(text, autoSend, target = 'tencent') { return request('/api/voice/say', { text, auto_send: autoSend, target }) },
   flash(opts) { return request('/api/flash', opts) },
   clearFlashLog() { return request('/api/clear_flash_log', {}) },
   openFolder(target) { return request('/api/open', { target }) },

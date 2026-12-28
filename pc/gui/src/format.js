@@ -41,8 +41,9 @@ export function clampPct(v) {
   return Math.max(0, Math.min(100, n))
 }
 
-export const PAGE_NAMES = ['电脑监控', '语音助手', '积分签到', '无线网络', '硬盘']
-export const PAGE_ACCENTS = ['cyan', 'violet', 'green', 'amber', 'pink']
+// 与固件 ui_page_t 一致：0 电脑监控 / 1 腾讯语音助手 / 2 签腾讯 / 3 无线网络 / 4 硬盘 / 5 豆包签到 / 6 豆包语音助手
+export const PAGE_NAMES = ['电脑监控', '腾讯语音助手', '签腾讯', '无线网络', '硬盘', '豆包签到', '豆包语音助手']
+export const PAGE_ACCENTS = ['cyan', 'violet', 'green', 'amber', 'pink', 'blue', 'orange']
 
 export function keyColor(pct) {
   const v = clampPct(pct)

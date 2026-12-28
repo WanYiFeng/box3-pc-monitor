@@ -17,6 +17,10 @@
   --green-soft: rgba(52, 211, 153, 0.13);
   --amber: #fbbf24;
   --amber-soft: rgba(251, 191, 36, 0.13);
+  --orange: #fb923c;
+  --orange-soft: rgba(251, 146, 60, 0.14);
+  --blue: #60a5fa;
+  --blue-soft: rgba(96, 165, 250, 0.14);
   --red: #f87171;
   --red-soft: rgba(248, 113, 113, 0.13);
   --radius: 16px;
@@ -468,7 +472,7 @@ a { color: var(--cyan); text-decoration: none; }
 }
 .screen-tools { display: flex; gap: 8px; align-items: center; }
 
-.quick-pages { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.quick-pages { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: 8px; }
 .quick-pages button {
   padding: 10px 6px;
   border-radius: 11px;
@@ -489,6 +493,8 @@ a { color: var(--cyan); text-decoration: none; }
 .quick-pages button.on.green { border-color: rgba(52, 211, 153, 0.45); background: var(--green-soft); color: var(--green); }
 .quick-pages button.on.amber { border-color: rgba(251, 191, 36, 0.45); background: var(--amber-soft); color: var(--amber); }
 .quick-pages button.on.pink { border-color: rgba(244, 114, 182, 0.45); background: rgba(244, 114, 182, 0.12); color: #f472b6; }
+.quick-pages button.on.blue { border-color: rgba(96, 165, 250, 0.45); background: var(--blue-soft); color: var(--blue); }
+.quick-pages button.on.orange { border-color: rgba(251, 146, 60, 0.45); background: var(--orange-soft); color: var(--orange); }
 .quick-pages .pg-dot { width: 22px; height: 4px; border-radius: 4px; background: currentColor; opacity: 0.8; }
 .quick-pages small { font-size: 10.5px; color: var(--faint); }
 

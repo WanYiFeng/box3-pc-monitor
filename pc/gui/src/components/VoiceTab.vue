@@ -3,8 +3,17 @@ import { computed, ref } from 'vue'
 import { state, actions, run, toast } from '../store'
 import { voiceStateLabel, fmtTime } from '../format'
 
+// target: 'tencent' = 腾讯语音助手（注入 WorkBuddy）, 'doubao' = 豆包语音助手（注入豆包工作 DoubaoWork）
+const props = defineProps({
+  target: { type: String, default: 'tencent' }
+})
+const isDoubao = computed(() => props.target === 'doubao')
+const peer = computed(() => (isDoubao.value ? '豆包工作' : 'WorkBuddy'))
+const selfName = computed(() => (isDoubao.value ? '豆包语音助手' : '腾讯语音助手'))
+const busyKey = computed(() => 'say-' + props.target)
+
 const snap = computed(() => state.snapshot)
-const v = computed(() => snap.value?.voice || {})
+const v = computed(() => (isDoubao.value ? snap.value?.doubao_voice : snap.value?.voice) || {})
 const settings = computed(() => snap.value?.settings || {})
 const dev = computed(() => snap.value?.device || {})
 const connected = computed(() => !!dev.value.connected)
@@ -32,11 +41,13 @@ const stateHint = computed(() => {
   switch (v.value.state) {
     case 'recording': return '正在通过板载麦克风录音，再按一次 K1 或点击设备屏幕结束'
     case 'thinking': return '本地离线模型正在识别语音内容'
-    case 'sending': return '识别完成，正在注入 WorkBuddy 对话窗口'
-    case 'sent': return '文字已送入 WorkBuddy 并发送'
+    case 'sending': return `识别完成，正在注入 ${peer.value} 对话窗口`
+    case 'sent': return `文字已送入 ${peer.value} 并发送`
     case 'error': return v.value.err || '语音处理失败，请查看运行日志'
     case 'busy': return '上一条语音仍在处理中'
-    default: return '按设备 K1 键，或点击设备语音页任意位置开始说话'
+    default: return isDoubao.value
+      ? `切到设备「${selfName.value}」页，按 K1 键或点击屏幕任意位置开始说话`
+      : `按设备 K1 键，或点击设备「${selfName.value}」页任意位置开始说话`
   }
 })
 
@@ -56,7 +67,7 @@ function toggleAutoSend(e) {
 async function submitText() {
   const t = text.value.trim()
   if (!t) return toast('请输入要发送的文字', 'error')
-  const res = await run('say', () => actions.say(t, settings.value.auto_send), '已提交，正在发送到 WorkBuddy')
+  const res = await run(busyKey.value, () => actions.say(t, settings.value.auto_send, props.target), `已提交，正在发送到 ${peer.value}`)
   if (res) text.value = ''
 }
 
@@ -75,7 +86,7 @@ function openRecordings() {
     <div class="stack">
       <div class="card">
         <div class="card-head">
-          <div class="card-title">语音状态</div>
+          <div class="card-title">{{ selfName }} · 语音状态</div>
           <div class="spacer"></div>
           <span class="chip" :class="connected ? 'green' : 'amber'">{{ connected ? '设备已连接' : '设备未连接' }}</span>
         </div>
@@ -100,7 +111,7 @@ function openRecordings() {
 
         <div class="hint mt-16">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>
-          <div>完整链路：设备麦克风录音 → USB / WiFi 回传 16 kHz PCM → 本地离线识别 → 粘贴到 WorkBuddy 当前会话，并按回车发送。</div>
+          <div>完整链路：设备麦克风录音 → USB / WiFi 回传 16 kHz PCM → 本地离线识别 → 粘贴到 {{ peer }} 当前会话，并按回车发送。</div>
         </div>
       </div>
 
@@ -131,13 +142,13 @@ function openRecordings() {
     <div class="stack">
       <div class="card">
         <div class="card-head">
-          <div class="card-title">文字测试 / 直接发送到 WorkBuddy</div>
+          <div class="card-title">文字测试 / 直接发送到 {{ peer }}</div>
         </div>
         <textarea
           v-model="text"
           class="textarea"
           rows="4"
-          placeholder="输入一段文字，点击下方按钮直接注入 WorkBuddy 当前窗口…"
+          :placeholder="`输入一段文字，点击下方按钮直接注入 ${peer} 当前窗口…`"
           @keydown.ctrl.enter="submitText"
         ></textarea>
         <div class="row mt-12">
@@ -147,9 +158,9 @@ function openRecordings() {
             <span>注入后自动按回车发送</span>
           </label>
           <div class="spacer"></div>
-          <button class="btn primary" :disabled="state.busy.say || !text.trim()" @click="submitText">
-            <span v-if="state.busy.say" class="spinner"></span>
-            发送到 WorkBuddy
+          <button class="btn primary" :disabled="state.busy[busyKey] || !text.trim()" @click="submitText">
+            <span v-if="state.busy[busyKey]" class="spinner"></span>
+            发送到 {{ peer }}
           </button>
         </div>
         <div class="chips mt-12">
@@ -157,17 +168,21 @@ function openRecordings() {
         </div>
         <div class="hint mt-16">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v.01M11 12h1v4h1"/></svg>
-          <div>发送时会短暂把 WorkBuddy 窗口切到前台：直接<b>粘贴到当前会话</b>的输入框 → 回车发送（不会新开会话）。若未开启自动发送，只粘贴不回车，方便你再检查一下。</div>
+          <div>发送时会短暂把 {{ peer }} 窗口切到前台：直接<b>粘贴到当前会话</b>的输入框 → 回车发送（不会新开会话）。若未开启自动发送，只粘贴不回车，方便你再检查一下。</div>
         </div>
       </div>
 
       <div class="card">
-        <div class="card-head"><div class="card-title">设备端语音页操作</div></div>
+        <div class="card-head"><div class="card-title">设备端「{{ selfName }}」页操作</div></div>
         <div class="info-list">
-          <div class="info-row"><span class="k"><span class="keycap">K1</span> 按一下</span><span class="v">切到语音页并开始录音（最长 60 秒；录音中切走页面会作废本次录音）</span></div>
-          <div class="info-row"><span class="k"><span class="keycap">K1</span> 再按一下</span><span class="v">结束录音并上传识别</span></div>
-          <div class="info-row"><span class="k">点击屏幕</span><span class="v">语音页任意位置可开始 / 结束录音</span></div>
-          <div class="info-row"><span class="k">错误提示</span><span class="v">说话时间太短、没有检测到声音、未找到对话窗口等会同步显示在设备与上方状态</span></div>
+          <div class="info-row">
+            <span class="k"><span class="keycap">K1</span> 按一下</span>
+            <span class="v" v-if="isDoubao">在设备「豆包语音助手」页按 K1 开始录音（最长 60 秒；录音中切走页面会作废本次录音）</span>
+            <span class="v" v-else>任意页面按 K1 切到「腾讯语音助手」并开始录音（若当前就在豆包语音助手页，K1 会录音给豆包语音助手）</span>
+          </div>
+          <div class="info-row"><span class="k"><span class="keycap">K1</span> 再按一下</span><span class="v">结束录音并上传识别，结果发送到 {{ peer }}</span></div>
+          <div class="info-row"><span class="k">点击屏幕</span><span class="v">在「{{ selfName }}」页任意位置可开始 / 结束录音</span></div>
+          <div class="info-row"><span class="k">错误提示</span><span class="v">说话时间太短、没有检测到声音、未找到{{ isDoubao ? '豆包工作' : '对话' }}窗口等会同步显示在设备与上方状态</span></div>
         </div>
       </div>
     </div>

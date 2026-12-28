@@ -1417,9 +1417,26 @@ def save_wav(pcm_bytes, path):
 
 
 # --------------------------------------------------------------------------
-# text injection into the WorkBuddy desktop client (clipboard + keystrokes)
+# text injection into desktop clients (clipboard + keystrokes)
+#   tencent -> WorkBuddy (腾讯 WorkBuddy client)
+#   doubao  -> DoubaoWork (豆包工作 client)
 # --------------------------------------------------------------------------
-def _find_workbuddy_windows():
+VOICE_TARGETS = ("tencent", "doubao")
+
+
+def normalize_voice_target(target):
+    """Map protocol / API aliases to 'tencent' (WorkBuddy) or 'doubao' (DoubaoWork)."""
+    t = str(target or "tencent").strip().lower()
+    if t in ("doubao", "doubao_voice", "dvoice", "doubaowork", "豆包", "豆包语音助手"):
+        return "doubao"
+    return "tencent"
+
+
+def voice_target_label(target):
+    return "豆包工作" if normalize_voice_target(target) == "doubao" else "WorkBuddy"
+
+
+def _find_app_windows(prefixes, require_title=True):
     import win32gui
     import win32process
     found = []
@@ -1429,19 +1446,31 @@ def _find_workbuddy_windows():
             return
         if win32gui.GetClassName(hwnd) != "Chrome_WidgetWin_1":
             return
-        title = win32gui.GetWindowText(hwnd)
+        title = win32gui.GetWindowText(hwnd) or ""
+        # DoubaoWork keeps a second visible Chromium window without a title
+        # (helper / off-screen), so only titled windows are real chat windows.
+        if require_title and not title.strip():
+            return
         try:
             _, pid = win32process.GetWindowThreadProcessId(hwnd)
             name = (psutil.Process(pid).name() or "").lower()
         except Exception:
             return
-        if name.startswith("workbuddy"):
+        if any(name.startswith(p) for p in prefixes):
             l, t, r, b = win32gui.GetWindowRect(hwnd)
             found.append((hwnd, title, max(1, r - l) * max(1, b - t)))
 
     win32gui.EnumWindows(cb, None)
     found.sort(key=lambda x: x[2], reverse=True)
     return found
+
+
+def _find_workbuddy_windows():
+    return _find_app_windows(("workbuddy",))
+
+
+def _find_doubao_windows():
+    return _find_app_windows(("doubaowork",))
 
 
 def _activate_window(hwnd):
@@ -1489,24 +1518,31 @@ def _press_key(vk, mods=()):
         win32api.keybd_event(m, 0, win32con.KEYEVENTF_KEYUP, 0)
 
 
-def inject_to_workbuddy(text, auto_send=True, new_chat=False):
-    """Paste text into the current WorkBuddy chat and (optionally) press Enter.
+def inject_to_app(text, target="tencent", auto_send=True, new_chat=False):
+    """Paste text into the current chat of WorkBuddy / DoubaoWork and send it.
 
+    target='tencent' -> WorkBuddy; target='doubao' -> DoubaoWork (豆包工作).
     By default the text goes into the conversation that is already open
     (no Ctrl+N / new-chat shortcut); pass new_chat=True only for tests."""
     text = (text or "").strip()
     if not text:
-        raise VoiceError("没有可发送的内容")
+        raise VoiceError("EMPTY TEXT")
     try:
         import win32con
     except Exception:
-        raise VoiceError("缺少窗口控制组件")
-    wins = _find_workbuddy_windows()
+        raise VoiceError("PYWIN32 MISSING")
+    tgt = normalize_voice_target(target)
+    if tgt == "doubao":
+        wins = _find_doubao_windows()
+        not_found, focus_err = "DOUBAO WINDOW NOT FOUND", "CANNOT FOCUS DOUBAO"
+    else:
+        wins = _find_workbuddy_windows()
+        not_found, focus_err = "WORKBUDDY WINDOW NOT FOUND", "CANNOT FOCUS WORKBUDDY"
     if not wins:
-        raise VoiceError("未找到对话窗口")
+        raise VoiceError(not_found)
     hwnd = wins[0][0]
     if not _activate_window(hwnd):
-        raise VoiceError("无法切换到对话窗口")
+        raise VoiceError(focus_err)
     _set_clipboard(text)
     time.sleep(0.15)
     if new_chat:
@@ -1517,6 +1553,11 @@ def inject_to_workbuddy(text, auto_send=True, new_chat=False):
     if auto_send:
         _press_key(win32con.VK_RETURN)
         time.sleep(0.25)
+
+
+def inject_to_workbuddy(text, auto_send=True, new_chat=False):
+    """Backward-compatible alias: paste into the current WorkBuddy chat."""
+    return inject_to_app(text, target="tencent", auto_send=auto_send, new_chat=new_chat)
 
 
 class _PausedPort:
@@ -1776,11 +1817,16 @@ class Link:
                 self._audio_remaining = 0
             if self._audio_remaining > 200000:
                 self._audio_remaining = 0
-        elif line == "VOICE_START":
+        elif line == "VOICE_START" or line.startswith("VOICE_START "):
+            # bare VOICE_START = 腾讯语音助手 (WorkBuddy); optional target
+            # suffix "doubao" = 豆包语音助手 (DoubaoWork)
+            target = "tencent"
+            if len(line) > len("VOICE_START"):
+                target = normalize_voice_target(line.split(None, 1)[1])
             self.pcm = bytearray()
             self._recording = True
             self._audio_remaining = 0
-            self.on_event("voice_start", None)
+            self.on_event("voice_start", target)
         elif line == "VOICE_END":
             self._recording = False
             self._audio_remaining = 0
@@ -1821,6 +1867,8 @@ _VOICE_ERR_ZH = {
     "PYWIN32 MISSING": "缺少窗口控制组件",
     "WORKBUDDY WINDOW NOT FOUND": "未找到对话窗口",
     "CANNOT FOCUS WORKBUDDY": "无法切换到对话窗口",
+    "DOUBAO WINDOW NOT FOUND": "未找到豆包工作窗口",
+    "CANNOT FOCUS DOUBAO": "无法切换到豆包工作窗口",
     "ASR MODEL NOT FOUND": "未找到语音模型",
     "ASR LOAD FAILED": "语音模型加载失败",
     "ASR UNAVAILABLE": "语音识别不可用",
@@ -1841,34 +1889,42 @@ def _voice_err_zh(err):
 
 
 class VoiceWorker:
+    """Record -> ASR -> inject into WorkBuddy ('tencent') or DoubaoWork ('doubao').
+
+    A single device microphone/session is active at a time, so the worker keeps
+    one lock; each submitted recording carries its own target.
+    """
+
     def __init__(self, link, asr, auto_send=True):
         self.link = link
         self.asr = asr
         self.auto_send = auto_send
         self._busy = threading.Lock()
-        self.on_text = None
-        self.on_state = None
+        self.on_text = None     # (target, text)
+        self.on_state = None    # (target, state, detail)
 
-    def _emit_state(self, state, detail=None):
+    def _emit_state(self, target, state, detail=None):
         cb = self.on_state
         if cb is not None:
             try:
-                cb(state, detail)
+                cb(target, state, detail)
             except Exception:
                 pass
 
-    def submit(self, pcm):
+    def submit(self, pcm, target="tencent"):
+        tgt = normalize_voice_target(target)
         if not self._busy.acquire(blocking=False):
-            self._emit_state("busy", "正在处理上一条语音")
+            self._emit_state(tgt, "busy", "正在处理上一条语音")
             try:
                 self.link.send_line("VOICE_ERR 正在处理上一条语音")
             except Exception:
                 pass
             return
-        self._emit_state("thinking", None)
-        threading.Thread(target=self._run, args=(pcm,), daemon=True).start()
+        self._emit_state(tgt, "thinking", None)
+        threading.Thread(target=self._run, args=(pcm, tgt), daemon=True).start()
 
-    def _run(self, pcm):
+    def _run(self, pcm, target):
+        label = voice_target_label(target)
         try:
             wav_path = os.path.join(RECORDINGS_DIR, "last_voice.wav")
             try:
@@ -1878,28 +1934,28 @@ class VoiceWorker:
             dur = len(pcm) / 2.0 / SAMPLE_RATE
             rms = pcm_rms(pcm)
             if dur < 0.30:
-                raise VoiceError("说话时间太短")
+                raise VoiceError("TOO SHORT")
             if rms < 45.0:
-                raise VoiceError("没有检测到声音")
+                raise VoiceError("NO SPEECH DETECTED")
             text = self.asr.transcribe(pcm)
             if not text:
-                raise VoiceError("没有识别出内容")
+                raise VoiceError("NO SPEECH RECOGNIZED")
             self.link.send_line("VOICE_TEXT " + text)
             if self.on_text is not None:
                 try:
-                    self.on_text(text)
+                    self.on_text(target, text)
                 except Exception:
                     pass
-            log("语音识别: %s (%.1fs, rms %.0f)" % (text, dur, rms))
-            self._emit_state("sending", text)
-            inject_to_workbuddy(text, auto_send=self.auto_send)
+            log("语音识别[%s]: %s (%.1fs, rms %.0f)" % (label, text, dur, rms))
+            self._emit_state(target, "sending", text)
+            inject_to_app(text, target=target, auto_send=self.auto_send)
             self.link.send_line("VOICE_SENT")
-            self._emit_state("sent", text)
-            log("已注入 WorkBuddy%s" % ("" if self.auto_send else "（仅粘贴，未回车发送）"))
+            self._emit_state(target, "sent", text)
+            log("已注入 %s%s" % (label, "" if self.auto_send else "（仅粘贴，未回车发送）"))
         except Exception as e:
             msg = _voice_err_zh(e)
-            self._emit_state("error", msg)
-            log("语音处理失败: %s (%s)" % (msg, e))
+            self._emit_state(target, "error", msg)
+            log("语音处理失败[%s]: %s (%s)" % (label, msg, e))
             try:
                 self.link.send_line("VOICE_ERR " + msg)
             except Exception:
@@ -2138,12 +2194,14 @@ def cmd_db_test(args):
 
 
 def cmd_say(args):
+    target = normalize_voice_target(getattr(args, "say_target", "tencent"))
+    label = voice_target_label(target)
     try:
-        inject_to_workbuddy(args.say, auto_send=not args.no_send)
+        inject_to_app(args.say, target=target, auto_send=not args.no_send)
     except Exception as e:
-        print("注入失败: %s" % e)
+        print("注入 %s 失败: %s" % (label, _voice_err_zh(e)))
         sys.exit(1)
-    print("已注入 WorkBuddy%s" % ("" if not args.no_send else "（仅粘贴）"))
+    print("已注入 %s%s" % (label, "" if not args.no_send else "（仅粘贴）"))
 
 
 def cmd_asr_test(args):
@@ -2196,6 +2254,7 @@ def cmd_monitor(args):
     last_db = 0.0
     snap_at = (time.time() + args.snap_after) if args.snap else None
     voice_notes = 0
+    cur_voice_target = "tencent"
     try:
         while True:
             t0 = time.time()
@@ -2227,10 +2286,11 @@ def cmd_monitor(args):
                     db_worker.request(auto_checkin=not args.no_checkin)
                 elif ev == "voice_end":
                     if not args.no_voice:
-                        voice.submit(pl)
+                        voice.submit(pl, cur_voice_target)
                 elif ev == "voice_start":
+                    cur_voice_target = normalize_voice_target(pl)
                     if not args.quiet:
-                        sys.stdout.write("\n[语音] 开始录音…")
+                        sys.stdout.write("\n[语音] 开始录音（%s）…" % voice_target_label(cur_voice_target))
                         sys.stdout.flush()
 
             try:
@@ -2296,7 +2356,9 @@ def main():
     ap.add_argument("--wb-test", action="store_true", help="查询 WorkBuddy 积分/签到并打印 JSON 后退出")
     ap.add_argument("--db-test", action="store_true", help="查询豆包工作签到并打印 JSON 后退出")
     ap.add_argument("--no-checkin", action="store_true", help="只查询，不自动执行每日签到")
-    ap.add_argument("--say", metavar="TEXT", help="测试：把一段文字注入 WorkBuddy 聊天框并发送")
+    ap.add_argument("--say", metavar="TEXT", help="测试：把一段文字注入 WorkBuddy（或 --say-target doubao 的豆包工作）聊天框并发送")
+    ap.add_argument("--say-target", choices=("tencent", "doubao"), default="tencent",
+                    help="--say 注入目标：tencent=WorkBuddy（默认），doubao=豆包工作 DoubaoWork")
     ap.add_argument("--no-send", action="store_true", help="与 --say/语音配合：只粘贴不按回车发送")
     ap.add_argument("--asr-test", metavar="WAV", help="测试：离线识别指定 16kHz 单声道 WAV 文件")
     ap.add_argument("--no-voice", action="store_true", help="禁用语音识别/注入")

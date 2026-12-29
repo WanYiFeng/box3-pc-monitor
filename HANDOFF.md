@@ -141,6 +141,11 @@ fb56599 build: 重新打包桌面控制台 dist/BOX3Console.exe (v1.6.0, uac_adm
 - 构建/验证：固件 `idf.py build`（bin 0x14d630）→ 停 EXE → `idf.py -p COM11 flash` 成功；`--clean` 重建 PyInstaller onefile（129,867,326 B）→ 复制桌面 `BOX3Console.exe` → `Start-Process ... -ArgumentList '--silent' -Verb RunAs` 启动；`/api/state`：`version=1.7.0 fw=1.5.22`、`voice/doubao_voice.asr_ready=True`、`device.pages` 含 6=豆包语音助手。页面 1/6 真机截图保存为 `screenshots/42_device_tencent_voice.png`、`43_device_doubao_voice.png`、`44_device_doubao_sent.png`。端到端：页 6 模拟 K1 → `doubao_voice.recording=True`、`voice.recording=False`；再按 → 识别 → `已注入 豆包工作` → `doubao_voice.state=sent`；监控页 K1 → page=1、`voice.recording=True`；切到页 6 → `已取消本次录音（已离开腾讯语音助手页）`、`voice.state=idle`。注：验证时实际向豆包工作当前会话发送了几条极短测试识别词（“第二”“三星”等），如介意可在对话里撤回/删除。
 - 坑：重建 EXE 后若行为仍像旧代码，确认旧 EXE 进程确实已退出（`taskkill /F /IM BOX3Console.exe` 需提权）并用 `PyInstaller --clean`（`PYTHONPYCACHEPREFIX` 指向 sandbox 缓存目录，仓库 `pc/__pycache__` 里也可能有旧 pyc）；本次清掉 `pc/__pycache__` + `--clean` 重建后新逻辑生效。
 
+### 4.8 修复窗口化启动二次启动崩溃（控制台 v1.7.1，2026-12-29）
+- 现象：用户上传 “Unhandled exception in script” 截图：`File "box3_hub_gui.py", line 2452, in main` / `AttributeError: 'NoneType' object has no attribute 'write'`。
+- 原因：`pythonw.exe` / Electron 后端等无控制台环境下 `sys.stdout`、`sys.stderr` 为 `None`；已有实例运行时再次启动（非 `--silent`），单实例分支执行 `sys.stdout.write("BOX3 控制台已在运行，已唤回现有窗口\n")` 抛异常；原实例未受影响，但二次启动弹错误框。
+- 修复：`pc/box3_hub_gui.py` 新增 `_console_write(stream_name, text)`（流为 `None` 或 flush 异常都忽略）与 `_ensure_console_streams()`（`main()` 入口把 `None` 的 stdout/stderr 指向 `os.devnull`，`argparse` 等也安全）；模块导入失败提示、`--esptool` 失败提示、单实例重复启动提示三处改用 `_console_write()`；`APP_VERSION` → **1.7.1**；重新打包 `dist/BOX3Console.exe` 并更新桌面副本、重启控制台。验证：保留已运行实例后，用 `pythonw.exe pc/box3_hub_gui.py` 二次启动退出码 0、无异常弹窗。
+
 ## 5. 遗留 / 下一步（按优先级）
 
 ### 5.1 ~~彻底脱离 AIDA64~~（v1.6.0 已完成，见 4.5）

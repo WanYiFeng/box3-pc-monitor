@@ -41,10 +41,33 @@ HERE = os.path.join(BUNDLE_DIR, "pc") if IS_FROZEN else EXE_DIR
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+def _console_write(stream_name, text):
+    """Write to stdout/stderr only when it exists (pythonw / Electron backends have None)."""
+    stream = getattr(sys, stream_name, None)
+    if stream is None:
+        return
+    try:
+        stream.write(text)
+        stream.flush()
+    except Exception:
+        pass
+
+
+def _ensure_console_streams():
+    """Under pythonw.exe / windowed launchers sys.stdout and sys.stderr are None;
+    replace them with a null sink so argparse / help / status prints never crash."""
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name, None) is None:
+            try:
+                setattr(sys, name, open(os.devnull, "w", encoding="utf-8", errors="replace"))
+            except Exception:
+                pass
+
+
 try:
     import pcmon as pm
 except SystemExit as e:                     # pcmon prints a friendly message for missing deps
-    sys.stderr.write(str(e) + "\n")
+    _console_write("stderr", str(e) + "\n")
     raise
 
 try:
@@ -94,7 +117,7 @@ GUI_DIR = os.path.join(HERE, "gui")
 DIST_DIR = os.path.join(GUI_DIR, "dist")
 UPLOAD_DIR = os.path.join(CACHE_DIR, "uploads")
 PREVIEW_PNG = os.path.join(CACHE_DIR, "preview.png")
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.7.1"
 SCREEN_CONFIG = os.path.join(DATA_DIR, "screen_schedule.json")
 TAB_LAYOUT_FILE = os.path.join(DATA_DIR, "tab_layout.json")   # 侧边栏页签编排（顺序 / 显示）
 CONSOLE_LOG = os.path.join(DATA_DIR, "console.log")   # 运行日志落盘，便于回溯偶发断链
@@ -2413,6 +2436,7 @@ def start_sensor_helper():
 
 def main():
     global HUB, SERVER, TRAY_RUNNING, UPDATER, _SINGLE_MUTEX
+    _ensure_console_streams()
     if "--sensor-helper" in sys.argv:
         import sensor_helper
         raise SystemExit(sensor_helper.main())
@@ -2422,7 +2446,7 @@ def main():
         try:
             import esptool
         except Exception as e:
-            sys.stderr.write("esptool 不可用: %s\n" % e)
+            _console_write("stderr", "esptool 不可用: %s\n" % e)
             raise SystemExit(2)
         esptool.main(sys.argv[idx + 1:])
         return
@@ -2449,8 +2473,8 @@ def main():
             return
         pm._utf8_console()
         ok = _notify_existing_instance()
-        sys.stdout.write("BOX3 控制台已在运行，已唤回现有窗口\n" if ok else
-                         "BOX3 控制台已在运行（未能联系到现有实例）\n")
+        _console_write("stdout", "BOX3 控制台已在运行，已唤回现有窗口\n" if ok else
+                       "BOX3 控制台已在运行（未能联系到现有实例）\n")
         return
 
     port = _pick_port(args.port)

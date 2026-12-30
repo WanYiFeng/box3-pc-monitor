@@ -565,21 +565,38 @@ static uint16_t page_accent(ui_page_t p)
 /* ------------------------------------------------------------------ */
 /* formatting helpers                                                  */
 /* ------------------------------------------------------------------ */
-static void fmt_speed(char *out, size_t n, float bps)
+/* split a speed into numeric part + unit so callers can draw the number
+ * large and style the unit separately (disk page colours units by scale) */
+static void fmt_speed_parts(char *num, size_t nn, const char **unit, float bps)
 {
     if (bps < 0.0f) bps = 0.0f;
-    if (bps >= 1024.0f * 1024.0f * 1024.0f)
-        snprintf(out, n, "%.2fGB/s", bps / (1024.0f * 1024.0f * 1024.0f));
-    else if (bps >= 1024.0f * 1024.0f * 100.0f)
-        snprintf(out, n, "%.0fMB/s", bps / (1024.0f * 1024.0f));
-    else if (bps >= 1024.0f * 1024.0f)
-        snprintf(out, n, "%.1fMB/s", bps / (1024.0f * 1024.0f));
-    else if (bps >= 1024.0f)
-        snprintf(out, n, "%.0fKB/s", bps / 1024.0f);
-    else if (bps >= 100.0f)
-        snprintf(out, n, "%.0fB/s", bps);
-    else
-        snprintf(out, n, "0KB/s");
+    if (bps >= 1024.0f * 1024.0f * 1024.0f) {
+        snprintf(num, nn, "%.2f", bps / (1024.0f * 1024.0f * 1024.0f));
+        *unit = "GB/s";
+    } else if (bps >= 1024.0f * 1024.0f * 100.0f) {
+        snprintf(num, nn, "%.0f", bps / (1024.0f * 1024.0f));
+        *unit = "MB/s";
+    } else if (bps >= 1024.0f * 1024.0f) {
+        snprintf(num, nn, "%.1f", bps / (1024.0f * 1024.0f));
+        *unit = "MB/s";
+    } else if (bps >= 1024.0f) {
+        snprintf(num, nn, "%.0f", bps / 1024.0f);
+        *unit = "KB/s";
+    } else if (bps >= 100.0f) {
+        snprintf(num, nn, "%.0f", bps);
+        *unit = "B/s";
+    } else {
+        snprintf(num, nn, "0");
+        *unit = "KB/s";
+    }
+}
+
+static void fmt_speed(char *out, size_t n, float bps)
+{
+    char num[16];
+    const char *unit = "";
+    fmt_speed_parts(num, sizeof(num), &unit, bps);
+    snprintf(out, n, "%s%s", num, unit);
 }
 
 static uint16_t speed_unit_color(float bps)
@@ -1025,24 +1042,24 @@ static void render_disk(const ui_stats_t *st, int64_t now_ms)
 
         /* right side: read / write on fixed columns so changing digit
          * counts never shift the labels; numbers are right-aligned in a
-         * 40 px field, units start at a fixed x (font_sm) */
-        char rsp[24], wsp[24];
-        char *runit = NULL, *wunit = NULL;
-        fmt_speed(rsp, sizeof(rsp), d->rd_bps);
-        fmt_speed(wsp, sizeof(wsp), d->wr_bps);
-        runit = strchr(rsp, ' ');
-        if (runit) *runit++ = '\0';
-        wunit = strchr(wsp, ' ');
-        if (wunit) *wunit++ = '\0';
+         * 44 px field, units start at a fixed x (font_sm) and are coloured
+         * by magnitude (<MB dim, MB amber, GB red) */
+        char rsp[16], wsp[16];
+        const char *runit = "", *wunit = "";
+        fmt_speed_parts(rsp, sizeof(rsp), &runit, d->rd_bps);
+        fmt_speed_parts(wsp, sizeof(wsp), &wunit, d->wr_bps);
         const int sy = ry + 11;
-        const int rlab = 126, rnum = 184;   /* read: label x, number right edge */
-        const int wlab = 220, wnum = 278;   /* write: label x, number right edge */
+        const int numw = 44;
+        const int rlab = 120, rnum = 181;   /* read:  label 120..135, value right edge 181 */
+        const int wlab = 217, wnum = 278;   /* write: label 217..232, value right edge 278 */
+        const font_t *rf = text_w(&font_lg, rsp) > numw ? &font_md : &font_lg;
+        const font_t *wf = text_w(&font_lg, wsp) > numw ? &font_md : &font_lg;
         draw_mixed(rlab, sy, &font_md, C_GREEN, 255, "读");
-        draw_mixed(rnum - text_w(&font_lg, rsp), sy, &font_lg, C_TXT, 255, rsp);
-        draw_mixed(rnum + 2, sy, &font_sm, speed_unit_color(d->rd_bps), 255, runit ? runit : "");
+        draw_mixed(rnum - text_w(rf, rsp), sy, rf, C_TXT, 255, rsp);
+        draw_mixed(rnum + 2, sy, &font_sm, speed_unit_color(d->rd_bps), 255, runit);
         draw_mixed(wlab, sy, &font_md, C_PINK, 255, "写");
-        draw_mixed(wnum - text_w(&font_lg, wsp), sy, &font_lg, C_TXT, 255, wsp);
-        draw_mixed(wnum + 2, sy, &font_sm, speed_unit_color(d->wr_bps), 255, wunit ? wunit : "");
+        draw_mixed(wnum - text_w(wf, wsp), sy, wf, C_TXT, 255, wsp);
+        draw_mixed(wnum + 2, sy, &font_sm, speed_unit_color(d->wr_bps), 255, wunit);
     }
 
     /* slim scroll bar in the right margin when there is more than one screen */

@@ -146,6 +146,12 @@ fb56599 build: 重新打包桌面控制台 dist/BOX3Console.exe (v1.6.0, uac_adm
 - 原因：`pythonw.exe` / Electron 后端等无控制台环境下 `sys.stdout`、`sys.stderr` 为 `None`；已有实例运行时再次启动（非 `--silent`），单实例分支执行 `sys.stdout.write("BOX3 控制台已在运行，已唤回现有窗口\n")` 抛异常；原实例未受影响，但二次启动弹错误框。
 - 修复：`pc/box3_hub_gui.py` 新增 `_console_write(stream_name, text)`（流为 `None` 或 flush 异常都忽略）与 `_ensure_console_streams()`（`main()` 入口把 `None` 的 stdout/stderr 指向 `os.devnull`，`argparse` 等也安全）；模块导入失败提示、`--esptool` 失败提示、单实例重复启动提示三处改用 `_console_write()`；`APP_VERSION` → **1.7.1**；重新打包 `dist/BOX3Console.exe` 并更新桌面副本、重启控制台。验证：保留已运行实例后，用 `pythonw.exe pc/box3_hub_gui.py` 二次启动退出码 0、无异常弹窗。
 
+### 4.9 修复硬盘页读写速度排版错位 + 恢复速度单位着色（固件 v1.5.23，2026-12-30）
+- 现象：用户反馈硬盘页 UI 有问题、速度单位颜色没了；设备截图显示 `读`/`写` 标签被大号白色速度串压住（如 `293MB/s` 叠在 `读` 上），单位没有分色。
+- 原因：v1.5.21 把 `fmt_speed()` 改为数字与单位连写（`12.3MB/s`，去掉空格），而 `render_disk()` 仍用 `strchr(rsp, ' ')` 拆数值/单位 → 拆不到空格时 `runit=NULL`，整串用 `font_lg` 白色右对齐进 40 px 字段，宽度 46–82 px 向左溢出压住 `读`/`写`，`speed_unit_color()` 也没机会生效。
+- 修复（`firmware/main/ui.c`）：新增 `fmt_speed_parts(num, nn, &unit, bps)` 输出分开的数值与单位，`fmt_speed()` 改为调用它拼接（监控页网速显示不变）；`render_disk()` 右侧改为固定列：`读` x=120 / 数值右对齐 x=181 / 单位 x=183，`写` x=217 / 数值右对齐 x=278 / 单位 x=280（数值字段 44 px，超宽时回退 `font_md`），数值 `C_TXT` 17 px、单位 `font_sm` 11 px 且用 `speed_unit_color()`（<MB/s `C_DIM` 灰、MB/s `C_AMBER` 琥珀、GB/s `C_RED` 红）。`firmware/CMakeLists.txt` / `main.c` 版本 → **1.5.23**。
+- 构建/验证：`idf.py build`（bin 0x14d680）→ 停 `BOX3Console.exe` → `idf.py -p COM11 flash` → 重启桌面控制台（v1.7.1）；`/api/state` `fw=1.5.23 page=4 connected=True`；真机截图确认 `读 62 KB/s`、`写 113 MB/s`（MB/s 琥珀色）、`读 118 MB/s`、`写 136 MB/s` 等五块盘排版不再重叠，单位颜色恢复；`screenshots/33_disk_page.png` 已更新。
+
 ## 5. 遗留 / 下一步（按优先级）
 
 ### 5.1 ~~彻底脱离 AIDA64~~（v1.6.0 已完成，见 4.5）

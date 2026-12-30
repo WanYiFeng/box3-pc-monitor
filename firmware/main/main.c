@@ -1,4 +1,4 @@
-/* main.c - BOX3 hub firmware (v1.5.22)
+/* main.c - BOX3 hub firmware (v1.5.23)
  *
  * Transports (same line protocol over all of them, replies go to the most
  * recently active one):

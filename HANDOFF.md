@@ -158,6 +158,12 @@ fb56599 build: 重新打包桌面控制台 dist/BOX3Console.exe (v1.6.0, uac_adm
 - 修复：`pc/desktop.py` 冻结 EXE 改用**任务计划程序**登录任务 `BOX3Console`（`_logon_task_xml()` → `schtasks /Create /XML`）：当前用户、`LogonTrigger` 延迟 5 秒、`InteractiveToken`、`RunLevel=HighestAvailable`、`ExecutionTimeLimit=PT0S`（不限时）、允许电池启动、失败 1 分钟后重试 3 次、`MultipleInstancesPolicy=IgnoreNew`，执行 `"C:\Users\Administrator\Desktop\BOX3Console.exe" --tray --no-browser --silent`；`autostart_get()` 校验任务存在且指向当前 EXE / 含 `--silent` / `HighestAvailable` / `PT0S`，`autostart_set()` 创建/删除任务并清理旧 Run 值；新增 `autostart_migrate()`，`main()` 启动时自动把旧版 HKCU Run 项迁移为计划任务；源码模式（pythonw）仍用 HKCU Run。`APP_VERSION` → **1.7.2**。已重建 `dist/BOX3Console.exe`（129,869,936 B）并覆盖桌面副本。
 - 验证：提权 Python 单测 `autostart_get/set(False)/set(True)/migrate` 通过（旧 Run 值已删除，任务 XML 含 `PT0S`/`PT5S`/`HighestAvailable`）；停止旧控制台后 `schtasks /Run /TN BOX3Console` 冷启动成功：`/api/state` `version=1.7.2 fw=1.5.23 connected=True`、进程 3 个（onefile 引导/主进程/助手）、日志 `系统托盘已启动`、`LHM 传感器助手已启动`、链路已连接；`/api/app` 显示 `tray=true, autostart.enabled=true, method=task, task=true, legacy_run=false`；`/api/autostart` 关→开循环正常，最终保持开启。
 
+### 4.11 修复功耗统计不显示（控制台 v1.7.3，2026-12-31）
+- 现象：用户做了显卡解锁算力/开核后反馈「功耗统计好像不显示了」。设备屏：整机功耗 `-- W`、显卡卡「未检测到显卡」/显卡功耗 `-- W`、显存「未检测到显存」；CPU 功耗 21 W、CPU/内存温度正常。`/api/state` 遥测只有 `ctemp/rtemp/cpup`，没有 `gpu/gtemp/vram/gpup/pwr`。
+- 排查：`nvidia-smi` 正常（RTX 4070，24W/200W，42C），`pynvml` 直接测 `count 1 / pwr 24037 mW`，`GpuReader()` 新建即可读到 `(44,42,0.95,11.99,23.4)`；问题在于控制台（计划任务登录后约 5s 启动，22:22:58）启动时 NVIDIA 驱动/NVML 尚未就绪（改 vBIOS/开核后重启或驱动重载），`GpuReader.__init__` 第一次 `nvmlInit()` 抛异常后 `ok=False`，后续 `read()` 直接返回 None 从不重试 → 采样永久缺 `gpu/gtemp/vram/gpup`，而 `pwr` 要求 CPU+GPU 功耗齐全才下发，于是整机功耗也没了。
+- 修复（`pc/pcmon.py` `GpuReader`）：新增 `_try_init()`（5 秒 `RETRY_S` 重试窗口，`nvmlInit` 已初始化异常忽略后取句柄/名称），`read()` 在 `ok=False` 时按窗口自动重试；运行中读取出错也置 `ok=False` 并在 5 秒后重新发现。`APP_VERSION` → **1.7.3**；重建 `dist/BOX3Console.exe`（129,871,424 B）→ 覆盖桌面 → `schtasks /Run /TN BOX3Console` 重启。
+- 验证：控制台 v1.7.3 遥测 `gpu=47, gtemp=43, vram=0.9/12, gpu_name=RTX 4070, cpup=46, gpup=23.4, pwr=119.4`；设备真机截图显示 `整机功耗 98 W`、处理器 `25 W`、显卡 `23 W / 45% / 43°C`、显存 `0.9/12.0 GB`、内存 `35°C` 全部恢复。单测：GpuReader 正常读、强制 `ok=False` 后 `next_retry` 到期自动重新初始化成功、冷却期内返回 None。
+
 ## 5. 遗留 / 下一步（按优先级）
 
 ### 5.1 ~~彻底脱离 AIDA64~~（v1.6.0 已完成，见 4.5）

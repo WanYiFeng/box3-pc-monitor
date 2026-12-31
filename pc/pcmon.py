@@ -413,26 +413,47 @@ def short_gpu_name(name):
 
 
 class GpuReader:
+    # NVML (and the NVIDIA kernel driver) may not be ready yet when the console
+    # starts right at logon (or while the driver is reloading after a driver /
+    # vBIOS change).  Keep retrying instead of staying permanently "not found".
+    RETRY_S = 5.0
+
     def __init__(self):
         self.ok = False
         self.name = ""
         self._nvml = None
         self._handle = None
+        self._next_retry = 0.0
+        self._try_init()
+
+    def _try_init(self):
+        now = time.time()
+        if now < self._next_retry:
+            return self.ok
+        self._next_retry = now + self.RETRY_S
         try:
             import pynvml
-            pynvml.nvmlInit()
-            self._nvml = pynvml
-            self._handle = pynvml.nvmlDeviceGetHandleByIndex(0)
-            name = pynvml.nvmlDeviceGetName(self._handle)
+            try:
+                pynvml.nvmlInit()
+            except Exception:
+                # already initialised (or transient): handle lookup below decides
+                pass
+            h = pynvml.nvmlDeviceGetHandleByIndex(0)
+            name = pynvml.nvmlDeviceGetName(h)
             if isinstance(name, bytes):
                 name = name.decode("utf-8", "replace")
+            self._nvml = pynvml
+            self._handle = h
             self.name = short_gpu_name(name)
             self.ok = True
         except Exception:
             self.ok = False
+            self._nvml = None
+            self._handle = None
+        return self.ok
 
     def read(self):
-        if not self.ok:
+        if not self.ok and not self._try_init():
             return None
         try:
             nv, h = self._nvml, self._handle
@@ -445,6 +466,10 @@ class GpuReader:
                 pwr = None
             return int(util), int(temp), mem.used / GIB, mem.total / GIB, pwr
         except Exception:
+            # GPU/driver reset or vanished: re-discover on the next retry window
+            self.ok = False
+            self._handle = None
+            self._next_retry = time.time() + self.RETRY_S
             return None
 
 

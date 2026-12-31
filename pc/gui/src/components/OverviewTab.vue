@@ -125,6 +125,7 @@ const autostart = computed(() => appInfo.value.autostart || {})
 const autostartOn = computed(() => !!autostart.value.enabled)
 const autostartAvailable = computed(() => !!autostart.value.available)
 const trayOn = computed(() => !!appInfo.value.tray)
+const monitorOnly = computed(() => !!snap.value?.capabilities?.monitor_only)
 
 async function refreshAppInfo() {
   try { state.appInfo = await actions.appInfo() } catch (e) { /* backend offline / old */ }
@@ -134,13 +135,13 @@ async function toggleAutostart(e) {
   const next = !!e.target.checked
   if (!autostartAvailable.value) {
     e.target.checked = autostartOn.value
-    toast('开机自启仅支持 Windows 桌面版', 'error')
+    toast('当前平台不支持开机自启', 'error')
     return
   }
   try {
     await actions.setAutostart(next)
     await refreshAppInfo()
-    toast(next ? '已开启开机自启（登录后静默驻留托盘）' : '已关闭开机自启', 'ok')
+    toast(next ? (monitorOnly.value ? '已开启开机自启（登录 Ubuntu 后自动启动后台监控）' : '已开启开机自启（登录后静默驻留托盘）') : '已关闭开机自启', 'ok')
   } catch (err) {
     e.target.checked = autostartOn.value
     toast(err.message || '设置失败', 'error')
@@ -268,26 +269,31 @@ onMounted(() => { refreshAppInfo() })
         <div class="card">
           <div class="card-head">
             <div>
-              <div class="card-title">桌面与开机自启</div>
-              <div class="card-sub">登录 Windows 后静默驻留系统托盘，不弹窗</div>
+              <div class="card-title">开机自启</div>
+              <div class="card-sub">{{ monitorOnly ? '登录 Ubuntu 桌面后自动启动后台监控服务' : '登录 Windows 后静默驻留系统托盘，不弹窗' }}</div>
             </div>
             <div class="spacer"></div>
             <span class="chip" :class="autostartOn ? 'green' : (autostartAvailable ? '' : 'amber')">
-              {{ !autostartAvailable ? '仅支持 Windows' : (autostartOn ? '自启已开启' : '自启已关闭') }}
+              {{ !autostartAvailable ? '当前平台不支持' : (autostartOn ? '自启已开启' : '自启已关闭') }}
             </span>
           </div>
 
           <div class="autostart-row">
             <div class="autostart-text">
               <div class="autostart-title">开机自动启动</div>
-              <div class="autostart-sub">
+              <div v-if="monitorOnly" class="autostart-sub">
+                写入当前用户的 XDG 启动项（<code>~/.config/autostart/box3-console.desktop</code>），
+                登录 Ubuntu 桌面后以 <code>--no-browser --silent</code> 在后台启动监控服务；
+                控制台通过浏览器访问 <code>http://127.0.0.1:8765</code>，关闭即删除该启动项。
+              </div>
+              <div v-else class="autostart-sub">
                 写入当前用户的启动项（<code>HKCU\Software\Microsoft\Windows\CurrentVersion\Run</code>），
                 登录后以 <code>--tray --no-browser --silent</code> 在右下角托盘静默常驻、不弹出窗口，点托盘图标即可唤出控制台；
                 关闭即删除该启动项。无需管理员权限。
               </div>
             </div>
             <label class="switch" :class="{ disabled: !autostartAvailable }"
-                   :title="autostartAvailable ? '开机自动启动（点击切换）' : '仅 Windows 桌面版支持'">
+                   :title="autostartAvailable ? '开机自动启动（点击切换）' : '当前平台不支持'">
               <input type="checkbox" :checked="autostartOn" :disabled="!autostartAvailable" @change="toggleAutostart" />
               <span class="track"></span>
               <span>{{ autostartOn ? '已开启' : '已关闭' }}</span>
@@ -297,7 +303,7 @@ onMounted(() => { refreshAppInfo() })
           <div class="info-list mt-12">
             <div class="info-row">
               <span class="k">系统托盘</span>
-              <span class="v">{{ trayOn ? '已运行（右下角六边形小图标）' : '未启用' }}</span>
+              <span class="v">{{ monitorOnly ? 'Linux 监控模式不启用（浏览器访问控制台）' : (trayOn ? '已运行（右下角六边形小图标）' : '未启用') }}</span>
             </div>
             <div class="info-row">
               <span class="k">启动命令</span>

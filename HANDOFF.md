@@ -164,6 +164,21 @@ fb56599 build: 重新打包桌面控制台 dist/BOX3Console.exe (v1.6.0, uac_adm
 - 修复（`pc/pcmon.py` `GpuReader`）：新增 `_try_init()`（5 秒 `RETRY_S` 重试窗口，`nvmlInit` 已初始化异常忽略后取句柄/名称），`read()` 在 `ok=False` 时按窗口自动重试；运行中读取出错也置 `ok=False` 并在 5 秒后重新发现。`APP_VERSION` → **1.7.3**；重建 `dist/BOX3Console.exe`（129,871,424 B）→ 覆盖桌面 → `schtasks /Run /TN BOX3Console` 重启。
 - 验证：控制台 v1.7.3 遥测 `gpu=47, gtemp=43, vram=0.9/12, gpu_name=RTX 4070, cpup=46, gpup=23.4, pwr=119.4`；设备真机截图显示 `整机功耗 98 W`、处理器 `25 W`、显卡 `23 W / 45% / 43°C`、显存 `0.9/12.0 GB`、内存 `35°C` 全部恢复。单测：GpuReader 正常读、强制 `ok=False` 后 `next_retry` 到期自动重新初始化成功、冷却期内返回 None。
 
+### 4.12 新增 Ubuntu 监控模式并自动切换（控制台 v1.7.4，2026-12-31）
+- 需求：Ubuntu 22.04 / 24.04 / 26.04 只要监控，在当前项目内做兼容、按平台自动切换，不新建仓库。
+- 实现：
+  - `pc/platform_compat.py`：启动时按 `sys.platform` 生成 `capabilities`（`os/os_version/platform_label/monitor_only/tabs/features`）；Windows 全 10 页签；Linux `monitor_only=true`、`tabs=[overview,wifi,monitor]`；`/api/state`、`/api/app` 下发，前端据此自动裁剪侧边栏页签、编排弹窗与更新横幅。
+  - `pc/desktop_linux.py`：XDG autostart（`~/.config/autostart/box3-console.desktop`，`Exec="<python>" "<pc/box3_hub_gui.py>" --no-browser --silent`）、`show_console()` 浏览器唤回、托盘/窗口/息屏接口降级（`tray_available=False`）；`box3_hub_gui.py` 非 Windows 自动 `import desktop_linux as desktop`。
+  - `pc/sensors_linux.py`：`LinuxSensors`（接口对齐 `TempReader`）：hwmon `coretemp/k10temp/zenpower`（优先 Package/Tdie/Tctl）+ `thermal_zone` (`x86_pkg_temp` 等) 回退；`spd5118/jc42` 内存温度；powercap `intel-rapl` 新旧内核目录布局 + `max_energy_range_uj` 回绕 + 权限失败静默降级；回退 `amd_energy` hwmon（多 `energy*_input` 求和）与 CPU hwmon `power*_average`；无硬件返回 None（界面 `--`）。
+  - `pc/pcmon.py`：`DISK_ROOT` Linux 用 `/`；`DiskReader` POSIX 跳过 squashfs/loop/snap，`_posix_disk_key` 解析 `/dev/mapper/*` -> `/dev/dm-*` 真实设备名；`Sampler` 非 Windows 自动改用 `LinuxSensors`；GPU 仍用 NVML（含 v1.7.3 重试）。
+  - `pc/box3_hub_gui.py`：`APP_VERSION=1.7.4`；Linux 源码模式 `DATA_DIR=~/.local/share/box3-console`（XDG，缓存/日志/录制不落仓库）；Linux 用 `flock` `.hub.lock` 单实例；监控模式不加载 ASR、不启动 LHM 助手/签名 watch/更新器/息屏调度；`/api/wb/*`、`/api/db/*`、`/api/voice/say`、`/api/flash` 返回 400 拒绝；`/api/autostart` 走 XDG；`/api/state` 增加 `capabilities`；设备 WB/DB/语音事件在监控模式忽略或回 `VOICE_ERR`。
+  - 依赖/启动：新增 `pc/requirements-linux.txt`（psutil/pyserial/nvidia-ml-py/pillow/bleak，无需 pywin32/pystray/numpy/sherpa）；`pc/requirements.txt` 给 `pywin32`/`pystray` 加 `sys_platform == "win32"` 标记；`pc/start_hub_gui.sh` Linux 固定走 `python3 pc/box3_hub_gui.py`。
+  - 前端：`App.vue` 能力过滤页签/编排/更新横幅、Linux 侧边栏提示监控模式；`OverviewTab.vue` 自启卡片与 toast 按平台切换 XDG/Windows 文案；`MonitorTab.vue` 无传感器提示区分 hwmon/Windows。`npm run build` 产物已更新到 `pc/gui/dist`。
+- 验证：
+  - Windows：`py_compile` 全部通过；`build_state()` / `app_info()` 返回 `os=windows, monitor_only=false, tabs=10`，`APP_VERSION=1.7.4`。
+  - Linux（VM Ubuntu 22.04.5 LTS，Python 3.12，内核 6.6）：`py_compile` 通过；mock sysfs 单测通过（coretemp 46℃ / spd5118 38℃ / RAPL 12.5W；旧内核布局 + 回绕 25W；thermal_zone 回退 41℃；amd_energy 166W；空硬件不报错）；XDG autostart 开→关读写通过；`LinuxSensors` 注入 `Sampler` 后 `ctemp=56`、`cpup≈9.9W`；真实启动 `python3 pc/box3_hub_gui.py --no-browser --silent --port 8799`：`/api/state` 返回 `version=1.7.4, os=linux, os_version=Ubuntu 22.04.5 LTS, monitor_only=true, tabs=['overview','wifi','monitor']`，`/api/app` `autostart.method=xdg/available=true`，`/api/voice/say` 400 拒绝，静态首页 200，`/api/autostart` POST 开/关会创建/删除 `~/.config/autostart/box3-console.desktop`，第二次静默启动 0 秒退出（flock 单实例）；`Sampler().sample()` 输出 CPU/内存/网速/磁盘正常。
+- 注：未在真机 Ubuntu 桌面验证实际登录自启与真实 RAPL/hwmon（VM 无对应 sysfs）；`energy_uj` 在部分 Ubuntu 为 root-only，README 已给出可选 udev/chmod 放开方式；`dist/BOX3Console.exe` 仍为 v1.7.3（本次仅改 Windows 无感的平台适配与前端能力过滤，后续发版时再统一重建）。
+
 ## 5. 遗留 / 下一步（按优先级）
 
 ### 5.1 ~~彻底脱离 AIDA64~~（v1.6.0 已完成，见 4.5）

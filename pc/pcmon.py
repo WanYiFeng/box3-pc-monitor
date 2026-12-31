@@ -62,7 +62,7 @@ ESP_PID = 0x1001          # ESP32-S3 built-in USB Serial/JTAG
 BOX3_TCP_PORT = 8266      # device TCP server (same line protocol as USB serial)
 BOX3_UDP_PORT = 8267      # device UDP discovery responder (BOX3_DISCOVER -> BOX3_HERE)
 GIB = 1024.0 ** 3
-DISK_ROOT = os.environ.get("SystemDrive", "C:") + "\\"
+DISK_ROOT = (os.environ.get("SystemDrive", "C:") + "\\") if os.name == "nt" else "/"
 UI_W, UI_H = 320, 240
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -717,11 +717,21 @@ class DiskReader:
         base = os.path.basename(device or "")
         if not base:
             return None
-        if base in keys:
-            return base
-        for cand in (re.sub(r"p\d+$", "", base), re.sub(r"s\d+$", "", base), re.sub(r"\d+$", "", base)):
-            if cand and cand in keys:
-                return cand
+        # /dev/mapper/xxx -> /dev/dm-0 这类符号链接：解析真实设备名后再匹配
+        candidates = [base]
+        try:
+            real = os.path.basename(os.path.realpath(device))
+            if real and real != base:
+                candidates.append(real)
+        except OSError:
+            pass
+        for cand0 in candidates:
+            if cand0 in keys:
+                return cand0
+            for cand in (re.sub(r"p\d+$", "", cand0), re.sub(r"s\d+$", "", cand0),
+                         re.sub(r"\d+$", "", cand0)):
+                if cand and cand in keys:
+                    return cand
         return None
 
     def read(self):
@@ -758,6 +768,13 @@ class DiskReader:
                     continue
                 name = mp[:2].upper()
             else:
+                # Linux: 跳过 snap 只读镜像 / loop 设备 / 虚拟文件系统
+                if (p.fstype or "").lower() in ("squashfs", "iso9660"):
+                    continue
+                if (p.device or "").startswith("/dev/loop"):
+                    continue
+                if mp == "/snap" or mp.startswith(("/snap/", "/var/snap/")):
+                    continue
                 name = mp
             try:
                 du = psutil.disk_usage(mp)
@@ -789,7 +806,7 @@ class Sampler:
         host = "".join(ch for ch in host if 32 <= ord(ch) < 127)[:18]
         self.host = host or "PC"
         self.gpu = GpuReader()
-        self.temps = TempReader()
+        self.temps = self._make_temp_reader()
         self.disks = DiskReader()
         self.boot_time = psutil.boot_time()
         self._prev_net = None
@@ -797,6 +814,17 @@ class Sampler:
         psutil.cpu_percent(interval=None)
         psutil.cpu_percent(percpu=True, interval=None)
         self._net_totals()
+
+    @staticmethod
+    def _make_temp_reader():
+        """Windows: LHM/AIDA64 (TempReader); Linux: sysfs hwmon + RAPL."""
+        if os.name == "nt":
+            return TempReader()
+        try:
+            from sensors_linux import LinuxSensors
+            return LinuxSensors()
+        except Exception:
+            return TempReader()
 
     @staticmethod
     def _net_totals():

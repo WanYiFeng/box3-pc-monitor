@@ -29,6 +29,17 @@ const DEFAULT_IDS = ALL_TABS.map((t) => t.id)
 const tabById = Object.fromEntries(ALL_TABS.map((t) => [t.id, t]))
 
 const snapForTabs = computed(() => state.snapshot?.settings || null)
+// 平台能力（后端按 Windows / Linux 自动切换）：Linux 只开放监控页签
+const caps = computed(() => state.snapshot?.capabilities || null)
+const monitorOnly = computed(() => !!caps.value?.monitor_only)
+const allowedTabIds = computed(() => {
+  const t = caps.value?.tabs
+  return Array.isArray(t) && t.length ? new Set(t) : null
+})
+function tabAvailable(id) {
+  return !allowedTabIds.value || allowedTabIds.value.has(id)
+}
+const availableTabs = computed(() => ALL_TABS.filter((t) => tabAvailable(t.id)))
 const tabs = computed(() => {
   const s = snapForTabs.value || {}
   const order = Array.isArray(s.tab_order) && s.tab_order.length ? s.tab_order : DEFAULT_IDS
@@ -36,12 +47,12 @@ const tabs = computed(() => {
   const list = []
   for (const id of order) {
     const t = tabById[id]
-    if (t && !hidden.has(id)) list.push(t)
+    if (t && !hidden.has(id) && tabAvailable(id)) list.push(t)
   }
   for (const t of ALL_TABS) {
-    if (!order.includes(t.id) && !hidden.has(t.id)) list.push(t)
+    if (!order.includes(t.id) && !hidden.has(t.id) && tabAvailable(t.id)) list.push(t)
   }
-  return list.length ? list : [tabById.overview]
+  return list.length ? list : [availableTabs.value[0] || tabById.overview]
 })
 
 function tabFromHash() {
@@ -82,9 +93,9 @@ function openLayout() {
   const hidden = new Set(Array.isArray(s.tab_hidden) ? s.tab_hidden : [])
   const rows = []
   for (const id of order) {
-    if (tabById[id]) rows.push({ id, label: tabById[id].label, hidden: hidden.has(id) })
+    if (tabById[id] && tabAvailable(id)) rows.push({ id, label: tabById[id].label, hidden: hidden.has(id) })
   }
-  for (const t of ALL_TABS) {
+  for (const t of availableTabs.value) {
     if (!rows.some((r) => r.id === t.id)) rows.push({ id: t.id, label: t.label, hidden: hidden.has(t.id) })
   }
   draft.value = rows
@@ -106,7 +117,7 @@ function moveTab(i, d) {
 }
 
 function resetLayout() {
-  draft.value = ALL_TABS.map((t) => ({ id: t.id, label: t.label, hidden: false }))
+  draft.value = availableTabs.value.map((t) => ({ id: t.id, label: t.label, hidden: false }))
 }
 
 const visibleDraft = computed(() => draft.value.filter((t) => !t.hidden).length)
@@ -158,14 +169,14 @@ async function loadAppInfo() {
 
 async function toggleAutostart() {
   if (!state.appInfo?.autostart?.available) {
-    toast('开机自启仅支持 Windows', 'error')
+    toast('当前平台不支持开机自启', 'error')
     return
   }
   const next = !autostartOn.value
   const r = await run('autostart', () => actions.setAutostart(next))
   if (r) {
     await loadAppInfo()
-    toast(next ? '已开启开机自启（登录后静驻托盘）' : '已关闭开机自启', 'ok')
+    toast(next ? (monitorOnly.value ? '已开启开机自启（登录 Ubuntu 后自动启动后台监控）' : '已开启开机自启（登录后静驻托盘）') : '已关闭开机自启', 'ok')
   }
 }
 
@@ -349,6 +360,10 @@ function switchTab(id) {
         </div>
 
         <div class="sidebar-foot">
+          <template v-if="monitorOnly">
+            <b>Linux 监控模式</b><br />
+            仅开放设备概览 / 无线网络 / 电脑监控<br />
+          </template>
           <b>快捷键说明</b><br />
           K0 下一屏 · K2 上一屏<br />
           K1 腾讯 / 豆包语音助手 · 设备 7 页<br />
@@ -362,12 +377,12 @@ function switchTab(id) {
             <span class="dot" style="width:8px;height:8px;border-radius:50%;background:currentColor"></span>
             无法连接本地后台服务（python pc/box3_hub_gui.py 是否已退出？）
           </div>
-          <div v-if="!state.offline && state.tab !== 'update' && snap?.update?.pc_available"
+          <div v-if="!state.offline && state.tab !== 'update' && tabAvailable('update') && snap?.update?.pc_available"
                class="offline-banner update-banner" @click="switchTab('update')">
             <span class="dot" style="width:8px;height:8px;border-radius:50%;background:currentColor"></span>
             发现新版本 v{{ snap.update.latest_version }}（当前 v{{ snap.update.current_version }}），点击前往更新
           </div>
-          <div v-else-if="!state.offline && state.tab !== 'update' && snap?.update?.fw_available"
+          <div v-else-if="!state.offline && state.tab !== 'update' && tabAvailable('update') && snap?.update?.fw_available"
                class="offline-banner update-banner" @click="switchTab('update')">
             <span class="dot" style="width:8px;height:8px;border-radius:50%;background:currentColor"></span>
             设备固件可升级到 v{{ snap.update.latest_fw }}，点击前往更新

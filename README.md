@@ -14,7 +14,7 @@
 - **开箱即用**：`dist/BOX3Console.exe` 是 **单文件 EXE**，拷到任意目录双击即可运行，不需要 Python、不需要 `_internal` 文件夹或其它依赖文件（文件约 119 MB，Git LFS 管理，克隆前先 `git lfs install`）。
 - **在线更新**：控制台内置「版本更新」页（`pc/updater.py`），从 GitHub Releases 检查新版本：先下载并校验 `BOX3Console.exe` 原地替换重启，再提示把设备固件 `box3_pc_monitor.bin` 烧进去；发布流程见[自动更新](#自动更新版本更新页--github-releases)，`dist/BOX3Console.exe` 也可从 Releases 直接下载。
 - **隐私**：仓库不含任何 WiFi 密码、账号 token、语音录音、浏览器 profile；这些运行时数据一律在 `.gitignore` 中。设备配网凭据存在 ESP32 的 NVS 里，只在设备本机；控制台除更新检查（访问你在「版本更新」页配置的 GitHub 仓库 API）与节假日数据同步（访问 holiday-cn）外不上传任何数据，也没有遥测/统计。
-- **你需要准备**：一块正点原子 **DNESP32S3 BOX3**（ATK-DNESP32S3B3 V1）开发板、一根 USB-C 数据线（烧录 / 串口 / 供电）、一个 2.4 GHz WiFi；可选：按 `print/` 里的三件打印件装配显示器夹具（PETG）。电脑端主要面向 **Windows 10/11**（系统托盘、语音注入、息屏控制、单文件 EXE 依赖 Windows）；Python 后端其余功能跨平台，macOS/Linux 可用源码或浏览器窗口运行。
+- **你需要准备**：一块正点原子 **DNESP32S3 BOX3**（ATK-DNESP32S3B3 V1）开发板、一根 USB-C 数据线（烧录 / 串口 / 供电）、一个 2.4 GHz WiFi；可选：按 `print/` 里的三件打印件装配显示器夹具（PETG）。电脑端主要面向 **Windows 10/11**（系统托盘、语音注入、息屏控制、单文件 EXE 依赖 Windows）；**Ubuntu 22.04 / 24.04 / 26.04 自动切换为监控模式**（只开放设备概览 / 无线网络 / 电脑监控，传感器走 sysfs，自启走 XDG，详见[Ubuntu 监控模式](#ubuntu2204--2404--2604监控模式)），Windows / Linux 由同一份代码按平台自动识别，无需手动配置。
 - **非官方声明**：本项目是个人开源项目，与 WorkBuddy 官方无关；涉及 WorkBuddy 的积分 / 签到 / 语音注入均通过本机已登录的桌面客户端完成，所用接口并非官方公开 API，客户端升级后可能失效或需要自行调整 `pc/wb_oracle/main.js`。相关名称与商标归其权利人所有。
 - **第三方**：内置离线语音模型、ESP-IDF、Vue/Electron、sherpa-onnx、esptool 等各自遵守原许可证，见文末「第三方组件与致谢」。
 
@@ -296,7 +296,33 @@ python pc\box3_ble.py forget                     # 清除设备已保存的 WiFi
 - 前端位于 `pc/gui/`：Vue 3 `<script setup>` 单页应用，无路由依赖（`#overview` / `#wifi` / `#monitor` / `#voice` / `#doubao_voice` / `#wb` / `#db` / `#screen` / `#update` / `#firmware` 可直接定位页签），Vite 构建。侧边栏页签的显示与顺序由控制台设置 `tab_order` / `tab_hidden` 决定（默认全部显示、按上述顺序），可在界面「编排」弹窗中自定义。
 - 开发模式：`cd pc\gui && npm run dev`，另开终端 `python pc\box3_hub_gui.py --dev --no-browser`（后端会把根路径重定向到 Vite 5173 并代理 `/api`）。
 - 后端是纯标准库 HTTP 服务（`ThreadingHTTPServer`），除 Windows 专用的语音窗口注入（pywin32）与 WorkBuddy 客户端路径外，串口、WiFi TCP/UDP、BLE（bleak）、资源采集、离线识别、HTTP 接口均为跨平台 Python 实现；Electron 外壳支持 Windows / macOS / Linux（`pc/start_hub_gui.sh` 为非 Windows 启动脚本）。
+- **平台自动切换（控制台 v1.7.4）**：后端 `pc/platform_compat.py` 按 `sys.platform` 生成 `capabilities`（通过 `/api/state`、`/api/app` 下发），前端按 `capabilities.tabs` 自动裁剪侧边栏页签与更新横幅；Linux 自动加载 `pc/desktop_linux.py` + `pc/sensors_linux.py`，Windows 保持原有 `desktop.py` + LHM/AIDA64 完整功能。
 - 环境变量：`BOX3_PYTHON` 指定 Electron 启动后台用的 Python；`BOX3_IDF_PROFILE` 指定 ESP-IDF 的 PowerShell 配置；`BOX3_BROWSER` 指定浏览器路径。
+
+### Ubuntu（22.04 / 24.04 / 26.04）监控模式
+
+Ubuntu 上只做**电脑监控 + 设备连接/控制**，不需要 Node/Electron、不需要 Windows 专用依赖；Windows 版功能不受影响：
+
+```bash
+# 1) 依赖（USB 串口访问需要 dialout 组，重新登录后生效）
+sudo apt update && sudo apt install -y python3 python3-pip python3-venv
+sudo usermod -aG dialout "$USER"
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r pc/requirements-linux.txt
+
+# 2) 启动（自动打开默认浏览器；后台运行可加 --no-browser --silent）
+./pc/start_hub_gui.sh
+# 或：python3 pc/box3_hub_gui.py --no-browser --silent --port 8765
+# 浏览器访问 http://127.0.0.1:8765/
+```
+
+- **自动切换**：启动时自动识别系统；Ubuntu 只显示「设备概览 / 无线网络 / 电脑监控」三个页签，其余 Windows 专用页签（语音助手、签腾讯、豆包签到、息屏设置、版本更新、固件烧录）自动隐藏并在后端接口层拒绝调用；Windows 仍显示全部 10 个页签。
+- **设备连接**：USB 串口 `/dev/ttyACM0`（ESP32-S3 内置 USB CDC，可在概览页选择或自动识别），或 WiFi TCP 8266 / UDP 8267 发现；设备端固件与 Windows 完全共用，无需重新烧录。
+- **数据目录**：遵循 XDG，日志/缓存/截图在 `~/.local/share/box3-console/`（不污染 git 工作区）；`start_hub_gui.sh` 已固定 Linux 走 Python 后端（监控模式不依赖 Electron）。
+- **开机自启**：概览页 / 侧边栏电源按钮开关 → 写入 `~/.config/autostart/box3-console.desktop`（`python3 .../box3_hub_gui.py --no-browser --silent`），登录 Ubuntu 桌面后后台启动监控服务，浏览器访问控制台即可；关闭即删除该 `.desktop`。
+- **传感器**：CPU 温度读 `/sys/class/hwmon`（`coretemp` Intel / `k10temp`、`zenpower` AMD，优先 `Package` / `Tdie`，回退 `thermal_zone` 的 `x86_pkg_temp`）；内存温度读 `spd5118`（DDR5 SPD）/ `jc42`；CPU 功耗读 `/sys/class/powercap` 的 `intel-rapl*` `energy_uj` 差分（兼容新旧内核目录布局与计数器回绕），回退 `amd_energy` hwmon 或 CPU hwmon 的 `power*_average`；GPU 利用率/温度/显存/功耗沿用 NVML（`nvidia-ml-py`），与 Windows 相同。没有对应硬件或读不到时该项显示 `--`，不影响其它监控。
+- **RAPL 权限提示**：部分 Ubuntu 版本把 `energy_uj` 权限收紧为 root-only（日志无报错，只是 CPU 功耗显示 `--`）。可选放开（重启失效）：`sudo chmod a+r /sys/class/powercap/intel-rapl*/energy_uj /sys/class/powercap/intel-rapl/*/energy_uj 2>/dev/null`；或写 udev 规则 `/etc/udev/rules.d/99-box3-rapl.rules`：`SUBSYSTEM=="powercap", ACTION=="add", RUN+="/bin/sh -c 'chmod a+r /sys%p/energy_uj /sys%p/max_energy_range_uj 2>/dev/null'"`，然后 `sudo udevadm control --reload-rules && sudo udevadm trigger`。
+- **单实例**：`~/.local/share/box3-console/.hub.lock`（flock），重复启动只会唤回已运行实例，不会起第二个服务。
 
 ## 设备端按键与触摸
 
@@ -525,7 +551,10 @@ box3-pc-monitor/
 │  └─ CMakeLists.txt              project(box3_pc_monitor VERSION 1.5.20)
 ├─ pc/
 │  ├─ box3_hub_gui.py             控制台后端：USB/WiFi 链路 + 监控/语音/积分/探索/蓝牙配网/烧录 + 静态站点 + 托盘/自启 API
-│  ├─ desktop.py                  系统托盘图标、HKCU 开机自启、应用窗口隐藏/恢复、关闭到托盘监视、显示器电源控制
+│  ├─ platform_compat.py          ★ 平台探测与能力协商（Windows 全功能 / Linux 监控模式，自动切换）
+│  ├─ desktop.py                  Windows 系统托盘图标、HKCU/计划任务开机自启、应用窗口隐藏/恢复、关闭到托盘监视、显示器电源控制
+│  ├─ desktop_linux.py            ★ Linux (Ubuntu) 桌面集成：XDG autostart、浏览器唤回、无托盘降级
+│  ├─ sensors_linux.py            ★ Linux 传感器：hwmon/thermal CPU+内存温度、RAPL/amd_energy CPU 功耗
 │  ├─ updater.py                  ★ 自动更新：检查 GitHub Releases、SHA-256 校验下载、PowerShell 替换重启 EXE、固件下载与烧录
 │  ├─ screen_schedule.py          ★ 息屏调度：时间段/星期/中国节假日判定 + holiday-cn 自动采集与本地缓存
 │  ├─ box3_ble.py                 BLE 配网命令行工具（bleak）
@@ -534,7 +563,7 @@ box3-pc-monitor/
 │  ├─ pcmon.py                    纯命令行模式 + 共用模块（Link/Sampler/WbWorker/DbWorker/VoiceWorker/AsrEngine/discover）
 │  ├─ wb_oracle/                  借客户端 Electron 运行时发已鉴权请求
 │  ├─ models/                     离线 ASR 模型（78 MB，随仓库提交；sherpa-onnx paraformer-zh-small）
-│  ├─ requirements.txt / start_*.bat / start_*.sh
+│  ├─ requirements.txt / requirements-linux.txt / start_*.bat / start_*.sh
 │  └─ (.cache/、recordings/、update_config.json、update/、firmware/、holiday_cn_cache.json、screen_schedule.json 为运行时数据，不入库)
 ├─ packaging/                     PyInstaller 打包
 │  ├─ BOX3Console-onefile.spec     ★ 单文件 EXE 配置
@@ -663,6 +692,7 @@ box3-pc-monitor/
 
 ## 版本记录
 
+- **v1.7.4**（控制台，**2026-12-31**）：**新增 Ubuntu 22.04 / 24.04 / 26.04 监控模式，按平台自动切换**。新增 `pc/platform_compat.py`（`capabilities`：Windows 10 个页签全功能；非 Windows `monitor_only=true`，仅开放 `overview/wifi/monitor`，后端 `/api/state`、`/api/app` 下发，前端自动裁剪页签/编排/更新横幅）、`pc/desktop_linux.py`（XDG autostart `~/.config/autostart/box3-console.desktop`、浏览器唤回、无托盘降级）、`pc/sensors_linux.py`（hwmon `coretemp`/`k10temp`/`zenpower` + thermal_zone 回退、`spd5118`/`jc42` 内存温度、powercap `intel-rapl` 新旧内核布局 + 回绕处理 + `amd_energy`/`power*_average` 回退）；`pc/pcmon.py` 修复 Linux `DISK_ROOT`、过滤 snap/loop 卷、解析 `/dev/mapper` 符号链接、Sampler 自动选用 Linux 传感器；`pc/box3_hub_gui.py` 平台自动选择桌面模块、Linux 数据目录改 XDG `~/.local/share/box3-console`、flock 单实例、监控模式屏蔽语音/签到/更新/烧录/息屏调度；新增 `pc/requirements-linux.txt` 并在 `requirements.txt` 给 `pywin32`/`pystray` 加 `sys_platform == "win32"` 标记；`start_hub_gui.sh` Linux 固定走 Python 后端；前端 `App.vue`/`OverviewTab.vue`/`MonitorTab.vue` 适配监控模式文案与能力裁剪。验证：Ubuntu 22.04 VM（Python 3.12，内核 6.6）启动后端 `/api/state` 返回 `version=1.7.4, os=linux, os_version=Ubuntu 22.04.5 LTS, monitor_only=true, tabs=[overview,wifi,monitor]`；单测通过 hwmon/RAPL 新旧布局/回绕/thermal 回退/amd_energy、XDG autostart 开关、Linux Sampler 采样与 mock 传感器注入；Windows 侧 `build_state`/`app_info` 仍返回 `monitor_only=false`、10 页签全量。代码改动不改动 Windows 运行路径，Ubuntu 侧无需烧录新固件。
 - **v1.7.3**（控制台，**2026-12-31**）：**修复显卡/整机功耗统计不显示（NVML 启动时未就绪导致显卡永久「未检测到」）**。现象：显卡解锁算力/开核后重启，设备上「整机功耗 -- W」、显卡功耗 `-- W`、显卡/显存显示「未检测到显卡/显存」，而 CPU 功耗正常（21 W）。排查：`nvidia-smi` 与 `pynvml` 在该时刻已正常（RTX 4070，功耗约 24 W），但控制台开机自启在登录后约 5 秒就启动，当时 NVIDIA 驱动/NVML 尚未就绪（或驱动重载中），`GpuReader.__init__()` 首次 `nvmlInit()` 失败后 `ok=False` 且以后永不重试，导致采样永远缺 `gpu/gtemp/vram/gpup`，整机功耗又要求 CPU 与 GPU 功耗齐全才下发，于是全部消失。修复（`pc/pcmon.py` `GpuReader`）：新增 `_try_init()` 与 5 秒重试窗口，`read()` 在 `ok=False` 时定期重新 `nvmlInit()`/取句柄/名称，运行中读取异常也会重置并在 5 秒后自动重新发现；驱动恢复后无需重启控制台即可恢复显卡占用/温度/显存与功耗。`APP_VERSION = 1.7.3`；已重建 `dist/BOX3Console.exe`（129,871,424 B）并替换桌面副本、通过计划任务重启。验证：控制台 v1.7.3 遥测 `gpu=47, gtemp=43, vram=0.9/12, cpup=46, gpup=23.4, pwr=119.4`；设备屏显示 `整机功耗 98 W`、处理器 `25 W`、显卡 `23 W`、显存 `0.9/12.0 GB` 正常。
 - **v1.7.2**（控制台，**2026-12-31**）：**修复开机自启不生效（EXE 提权后 HKCU Run 项在登录时被 Windows 静默拦截）**。原因：v1.6.0 起单文件 EXE 为 LHM/PawnIO 传感器助手加了 `requireAdministrator` 清单，而开机自启一直写的是 `HKCU\...\Run\BOX3Console`；Windows 登录时资源管理器只有普通权限，无法自动提升 UAC，该 Run 项不会启动（也无提示），且「启动应用」里看起来仍是开启状态。修复（`pc/desktop.py`）：冻结 EXE 改为注册任务计划程序登录任务 `BOX3Console`（`LogonTrigger` 当前用户延迟 5 秒、`RunLevel=HighestAvailable`、`ExecutionTimeLimit=PT0S` 不限时、允许电池启动、失败 1 分钟后重试 3 次，命令 `"<EXE>" --tray --no-browser --silent`），登录时由任务计划程序直接以最高权限静默拉起、不弹 UAC；`autostart_get()`/`autostart_set()` 改为读写该任务并校验路径/参数/权限/不限时，关闭时同时删除任务与旧 Run 值；新增 `autostart_migrate()`，新版启动时若发现旧版 HKCU Run 项自动迁移为计划任务并清理 Run 值（源码模式 `pythonw` 仍用 HKCU Run）。`APP_VERSION = 1.7.2`；已重建 `dist/BOX3Console.exe`、替换桌面副本。验证：通过 `schtasks /Run /TN BOX3Console` 冷启动成功（v1.7.2、托盘运行、设备已连接、LHM 助手正常）；`/api/app` 返回 `autostart.enabled=true, method=task, task=true, legacy_run=false`；`/api/autostart` 关→开循环正常，任务 XML 含 `ExecutionTimeLimit=PT0S`、`LogonTrigger`、`HighestAvailable`；当前 HKCU Run 中已无 `BOX3Console`。
 - **v1.5.23**（固件，**2026-12-30**）：**修复硬盘页读写速度排版错位 + 恢复速度单位按量级着色**。原因：v1.5.21 把 `fmt_speed()` 改成数字与单位连写（`12.3MB/s`，不再有空格），而硬盘页仍按空格拆分数值和单位，`strchr(..., ' ')` 返回空 → 单位为空、整串 `293MB/s` 用 17 px 白色大字右对齐到 40 px 数值框，向左溢出压住 `读`/`写` 标签，单位颜色（MB 琥珀 / GB 红）也随之丢失。修复：新增 `fmt_speed_parts()`（拆出数值 + 单位，`fmt_speed()` 复用它保持监控页不变）；硬盘页右侧重排固定列（`读` x=120 / 数值右对齐 x=181 / 单位 x=183，`写` x=217 / 数值右对齐 x=278 / 单位 x=280，数值字段 44 px、超宽自动回退 `font_md`），数值白色 17 px、单位 11 px 并按量级着色（<MB/s 灰、MB/s 琥珀、GB/s 红），不再与标签重叠；重新编译并烧录（fw=1.5.23），真机截图确认 `读 62 KB/s / 写 113 MB/s` 等排版正常，`screenshots/33_disk_page.png` 已更新。

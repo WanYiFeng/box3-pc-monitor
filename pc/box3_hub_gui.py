@@ -70,10 +70,18 @@ except SystemExit as e:                     # pcmon prints a friendly message fo
     _console_write("stderr", str(e) + "\n")
     raise
 
-try:
-    import desktop
-except Exception as _e:                     # tray / autostart are optional
-    desktop = None
+import platform_compat as pcplat
+
+if pcplat.IS_WIN:
+    try:
+        import desktop
+    except Exception as _e:                     # tray / autostart are optional
+        desktop = None
+else:
+    try:
+        import desktop_linux as desktop           # Ubuntu/Linux 监控模式（XDG 自启）
+    except Exception as _e:
+        desktop = None
 
 try:
     import screen_schedule as ss
@@ -109,15 +117,25 @@ if IS_FROZEN:
     CACHE_DIR = os.path.join(DATA_DIR, "cache")
 else:
     PROJECT_ROOT = os.path.abspath(os.path.join(HERE, ".."))
-    DATA_DIR = HERE
-    CACHE_DIR = os.path.join(HERE, ".cache")
+    if pcplat.IS_LINUX:
+        # Linux 遵循 XDG：数据/日志/缓存放到 ~/.local/share/box3-console，
+        # 不污染 git 工作区；仓库内 pc/gui/dist 等只读资源位置不变。
+        DATA_DIR = os.path.join(
+            os.environ.get("XDG_DATA_HOME") or
+            os.path.join(os.path.expanduser("~"), ".local", "share"),
+            "box3-console")
+        CACHE_DIR = os.path.join(DATA_DIR, "cache")
+        pm.RECORDINGS_DIR = os.path.join(DATA_DIR, "recordings")
+    else:
+        DATA_DIR = HERE
+        CACHE_DIR = os.path.join(HERE, ".cache")
 
 FW_DIR = os.path.join(PROJECT_ROOT, "firmware")
 GUI_DIR = os.path.join(HERE, "gui")
 DIST_DIR = os.path.join(GUI_DIR, "dist")
 UPLOAD_DIR = os.path.join(CACHE_DIR, "uploads")
 PREVIEW_PNG = os.path.join(CACHE_DIR, "preview.png")
-APP_VERSION = "1.7.3"
+APP_VERSION = "1.7.4"
 SCREEN_CONFIG = os.path.join(DATA_DIR, "screen_schedule.json")
 TAB_LAYOUT_FILE = os.path.join(DATA_DIR, "tab_layout.json")   # 侧边栏页签编排（顺序 / 显示）
 CONSOLE_LOG = os.path.join(DATA_DIR, "console.log")   # 运行日志落盘，便于回溯偶发断链
@@ -374,7 +392,7 @@ class AppState:
         self.ports = list_ports()
         self.wb = None
         self.wb_loading = False
-        self.wb_login = pm.wb_login_info()
+        self.wb_login = pm.wb_login_info() if pcplat.IS_WIN else {}
         self.wb_login_updating = False
         self.db = None
         self.db_loading = False
@@ -449,11 +467,11 @@ def _screen_apply(target, on, reason):
         HUB.cmdq.put(("sleep", 1 if on else 0))
         return True
     if target == "monitor":
-        if desktop is None:
+        if desktop is None or pcplat.is_monitor_only():
             return False
         ok = desktop.set_monitor_power(not on)
         if not ok:
-            ulog("电脑显示器%s失败（Windows 电源控制不可用）" % verb, "warn")
+            ulog("电脑显示器%s失败（电源控制不可用）" % verb, "warn")
         return ok
     return False
 
@@ -474,6 +492,9 @@ def _on_window_closed():
     if now - _last_close_hint < 5.0:      # beacon + window watcher may both fire
         return
     _last_close_hint = now
+    if pcplat.is_monitor_only():
+        ulog("已关闭控制台页面，后台监控服务继续运行：%s" % (STATE.server_url or ""))
+        return
     if desktop is not None:
         if not TRAY_RUNNING:
             TRAY_RUNNING = desktop.start_tray({
@@ -638,7 +659,8 @@ class Hub(threading.Thread):
         except Exception as e:
             ulog("资源采集初始化失败: %s" % e, "error")
         self._init_asr()
-        threading.Thread(target=self._wb_login_watch_loop, daemon=True, name="wb-login-watch").start()
+        if pcplat.IS_WIN:
+            threading.Thread(target=self._wb_login_watch_loop, daemon=True, name="wb-login-watch").start()
 
         last_tele = 0.0
         last_ka = 0.0
@@ -698,11 +720,11 @@ class Hub(threading.Thread):
                     last_ka = now
                     self._send_telemetry(reuse=True)
 
-                if settings["auto_wb"] and now - last_wb >= float(settings["wb_refresh"]):
+                if pcplat.IS_WIN and settings["auto_wb"] and now - last_wb >= float(settings["wb_refresh"]):
                     last_wb = now
                     self._wb_request(bool(settings["auto_checkin"]))
 
-                if settings.get("auto_db", True) and now - last_db >= float(settings.get("db_refresh", 300.0)):
+                if pcplat.IS_WIN and settings.get("auto_db", True) and now - last_db >= float(settings.get("db_refresh", 300.0)):
                     last_db = now
                     self._db_request(bool(settings.get("auto_db_checkin", True)))
 
@@ -944,6 +966,13 @@ class Hub(threading.Thread):
             ulog("豆包签到未成功: %s" % snap.get("status"), "warn")
 
     def _init_asr(self):
+        if not pcplat.IS_WIN:
+            # Linux 监控模式：不加载离线语音模型，也不做窗口注入
+            with self.st.lock:
+                for v in (self.st.voice, self.st.doubao_voice):
+                    v.update({"asr_available": False, "asr_ready": False,
+                              "asr_loading": False, "asr_error": "Linux 监控模式不支持语音助手"})
+            return
         avail = self.asr.available()
         model_name = os.path.basename(os.path.dirname(self.asr.info["model"])) if avail else ""
         with self.st.lock:
@@ -995,14 +1024,20 @@ class Hub(threading.Thread):
                     on = str(pl).strip().split()[-1] == "1"
                     SCREEN.on_device_report(on)
             elif ev == "wb_req":
+                if not pcplat.IS_WIN:
+                    continue
                 with self.st.lock:
                     checkin = bool(self.st.settings["auto_checkin"])
                 self._wb_request(checkin)
             elif ev == "db_req":
+                if not pcplat.IS_WIN:
+                    continue
                 with self.st.lock:
                     checkin = bool(self.st.settings.get("auto_db_checkin", True))
                 self._db_request(checkin)
             elif ev == "voice_start":
+                if not pcplat.IS_WIN:
+                    continue
                 target = pm.normalize_voice_target(pl)
                 self._voice_target = target
                 with self.st.lock:
@@ -1010,12 +1045,20 @@ class Hub(threading.Thread):
                     v.update({"recording": True, "state": "recording", "text": "", "err": ""})
                 ulog("[设备] 开始录音（%s）…" % pm.voice_target_label(target))
             elif ev == "voice_cancel":
+                if not pcplat.IS_WIN:
+                    continue
                 target = self._voice_target
                 with self.st.lock:
                     v = self._vstate(target)
                     v.update({"recording": False, "state": "idle", "text": "", "err": ""})
                 ulog("[设备] 已取消本次录音（已离开%s页）" % ("豆包语音助手" if target == "doubao" else "腾讯语音助手"))
             elif ev == "voice_end":
+                if not pcplat.IS_WIN:
+                    try:
+                        self.link.send_line("VOICE_ERR Linux 监控模式不支持语音助手")
+                    except Exception:
+                        pass
+                    continue
                 target = self._voice_target
                 with self.st.lock:
                     self._vstate(target)["recording"] = False
@@ -1080,6 +1123,12 @@ class Hub(threading.Thread):
             return
         target = pm.normalize_voice_target(target)
         label = pm.voice_target_label(target)
+        if not pcplat.IS_WIN:
+            with self.st.lock:
+                v = self._vstate(target)
+                v.update({"text": text, "state": "error", "err": "Linux 监控模式不支持语音助手"})
+            ulog("发送失败（%s）: Linux 监控模式不支持语音助手" % label, "warn")
+            return
         with self.st.lock:
             v = self._vstate(target)
             v["text"] = text
@@ -1581,6 +1630,7 @@ def build_state():
             "ok": True,
             "time": time.time(),
             "platform": sys.platform,
+            "capabilities": pcplat.capabilities(),
             "app": {"version": APP_VERSION, "port": STATE.server_port if hasattr(STATE, "server_port") else 0},
             "settings": dict(STATE.settings),
             "device": dev,
@@ -1593,7 +1643,9 @@ def build_state():
             "wb_login_updating": STATE.wb_login_updating,
             "db": STATE.db,
             "db_loading": STATE.db_loading,
-            "db_info": pm.db_env_info(),
+            "db_info": (pm.db_env_info() if pcplat.IS_WIN else
+                        {"installed": False, "running": False, "exe": "", "data_dir": "",
+                         "browser": "", "browser_path": "", "error": "Linux 监控模式不支持豆包签到"}),
             "voice": dict(STATE.voice),
             "doubao_voice": dict(STATE.doubao_voice),
             "preview": dict(STATE.preview),
@@ -1973,16 +2025,22 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({"ok": True})
 
         if path == "/api/wb/refresh":
+            if not pcplat.IS_WIN:
+                return self._json({"ok": False, "error": "Linux 监控模式不支持签腾讯"}, 400)
             checkin = _as_bool(body.get("checkin"), True)
             HUB.cmdq.put(("wb_refresh", checkin))
             return self._json({"ok": True})
 
         if path == "/api/db/refresh":
+            if not pcplat.IS_WIN:
+                return self._json({"ok": False, "error": "Linux 监控模式不支持豆包签到"}, 400)
             checkin = _as_bool(body.get("checkin"), True)
             HUB.cmdq.put(("db_refresh", checkin))
             return self._json({"ok": True})
 
         if path == "/api/wb/login/refresh":
+            if not pcplat.IS_WIN:
+                return self._json({"ok": False, "error": "Linux 监控模式不支持签腾讯"}, 400)
             open_client = _as_bool(body.get("open_client"), True)
             if HUB._wb_login_busy:
                 return self._json({"ok": True, "busy": True})
@@ -1991,6 +2049,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({"ok": True, "started": True})
 
         if path == "/api/voice/say":
+            if not pcplat.IS_WIN:
+                return self._json({"ok": False, "error": "Linux 监控模式不支持语音助手"}, 400)
             text = str(body.get("text") or "").strip()
             if not text:
                 return self._json({"ok": False, "error": "empty text"}, 400)
@@ -2000,6 +2060,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({"ok": True, "target": target})
 
         if path == "/api/flash":
+            if not pcplat.IS_WIN:
+                return self._json({"ok": False, "error": "Linux 监控模式不提供固件烧录"}, 400)
             if not isinstance(body, dict):
                 body = {}
             HUB.cmdq.put(("flash", body))
@@ -2143,6 +2205,7 @@ def app_info():
         "tray": TRAY_RUNNING,
         "close_to_tray": TRAY_RUNNING or (desktop is not None and desktop.tray_available()),
         "autostart": st,
+        "capabilities": pcplat.capabilities(),
         "data_dir": DATA_DIR,
         "project_root": PROJECT_ROOT,
         "exe": os.path.abspath(sys.executable),
@@ -2239,12 +2302,32 @@ _SINGLE_MUTEX = None          # keep the handle alive for the whole process
 
 
 def _single_instance_acquire():
-    """Windows named mutex so only one console backend runs per user session.
+    """Single-instance lock: Windows named mutex; Linux flock on DATA_DIR/.hub.lock.
 
-    Returns ``(is_first, handle)``. On other platforms (or if the call fails)
-    it always reports True so startup is never blocked.
+    Returns ``(is_first, handle)``. If the lock cannot be created it reports
+    True so startup is never blocked.
     """
     if os.name != "nt":
+        if pcplat.IS_LINUX:
+            try:
+                import fcntl
+                os.makedirs(DATA_DIR, exist_ok=True)
+                f = open(os.path.join(DATA_DIR, ".hub.lock"), "a+")
+                try:
+                    fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError:
+                    f.close()
+                    return False, None
+                try:
+                    f.seek(0)
+                    f.truncate()
+                    f.write(str(os.getpid()))
+                    f.flush()
+                except OSError:
+                    pass
+                return True, f
+            except Exception:
+                return True, None
         return True, None
     try:
         import ctypes
@@ -2491,9 +2574,9 @@ def main():
     _write_port_file(port)
     url = "http://127.0.0.1:%d/" % port
     STATE.server_url = url
-    if SCREEN is not None:
+    if SCREEN is not None and not pcplat.is_monitor_only():
         SCREEN.start()
-    if up is not None:
+    if up is not None and pcplat.IS_WIN:
         def _dev_fw():
             with STATE.lock:
                 return ((STATE.device.get("pong") or {}).get("fw") or
@@ -2509,8 +2592,11 @@ def main():
         if args.update_repo:
             UPDATER.set_config({"repo": args.update_repo})
         UPDATER.start()
-    ulog("BOX3 控制台服务已启动: %s (v%s%s)" %
-         (url, APP_VERSION, ", EXE" if IS_FROZEN else ""))
+    ulog("BOX3 控制台服务已启动: %s (v%s%s%s)" %
+         (url, APP_VERSION, ", EXE" if IS_FROZEN else "",
+          ", 监控模式" if pcplat.is_monitor_only() else ""))
+    ulog("运行平台: %s%s" %
+         (pcplat.platform_label(), " · 仅开放设备概览/无线网络/电脑监控" if pcplat.is_monitor_only() else ""))
     if desktop is not None:
         try:
             desktop.autostart_migrate()

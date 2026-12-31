@@ -70,7 +70,9 @@ function withTemp(card, key, raw) {
   card.temp = t
   card.tempLevel = tempLevel(key, t)
   card.tempHint = t === null
-    ? '未检测到温度传感器：CPU / 内存温度需要运行 AIDA64 并开启共享内存，显卡温度需要 NVIDIA 驱动'
+    ? (snap.value?.capabilities?.monitor_only
+        ? '未检测到温度传感器：Ubuntu 需内核 hwmon（coretemp/k10temp）或 thermal_zone；显卡温度需要 NVIDIA 驱动'
+        : '未检测到温度传感器：CPU / 内存温度需要运行 AIDA64 并开启共享内存，显卡温度需要 NVIDIA 驱动')
     : ('温度 ' + t + '°C · 合理范围 < ' + r.warn + '°C，≥ ' + r.hot + '°C 过热')
   return card
 }

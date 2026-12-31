@@ -152,6 +152,12 @@ fb56599 build: 重新打包桌面控制台 dist/BOX3Console.exe (v1.6.0, uac_adm
 - 修复（`firmware/main/ui.c`）：新增 `fmt_speed_parts(num, nn, &unit, bps)` 输出分开的数值与单位，`fmt_speed()` 改为调用它拼接（监控页网速显示不变）；`render_disk()` 右侧改为固定列：`读` x=120 / 数值右对齐 x=181 / 单位 x=183，`写` x=217 / 数值右对齐 x=278 / 单位 x=280（数值字段 44 px，超宽时回退 `font_md`），数值 `C_TXT` 17 px、单位 `font_sm` 11 px 且用 `speed_unit_color()`（<MB/s `C_DIM` 灰、MB/s `C_AMBER` 琥珀、GB/s `C_RED` 红）。`firmware/CMakeLists.txt` / `main.c` 版本 → **1.5.23**。
 - 构建/验证：`idf.py build`（bin 0x14d680）→ 停 `BOX3Console.exe` → `idf.py -p COM11 flash` → 重启桌面控制台（v1.7.1）；`/api/state` `fw=1.5.23 page=4 connected=True`；真机截图确认 `读 62 KB/s`、`写 113 MB/s`（MB/s 琥珀色）、`读 118 MB/s`、`写 136 MB/s` 等五块盘排版不再重叠，单位颜色恢复；`screenshots/33_disk_page.png` 已更新。
 
+### 4.10 修复开机自启不生效（控制台 v1.7.2，2026-12-31）
+- 现象：用户反馈「开机自启没有生效」。检查：`HKCU\...\Run\BOX3Console` 值存在（`"...\Desktop\BOX3Console.exe" --tray --no-browser --silent`），但 2026-12-31 11:37:12 开机、11:38:48 登录后控制台并未在 11:46 前自动启动（11:46:55 是手动启动的日志；无「检测到登录后自动启动」记录），StartupApproved 中也没有被禁用项。
+- 原因：v1.6.0 起 EXE 带 `requireAdministrator` 清单（`packaging/BOX3Console-onefile.spec` `uac_admin=True`，PawnIO 传感器助手需要管理员）。Windows 登录时 Explore 以普通权限启动，无法自动提升 UAC，注册表 Run 项里的提权 EXE 会被静默跳过（不弹窗也不启动）——v1.6.0 起旧自启机制实际失效，但 Run 值仍存在，所以界面显示已开启。
+- 修复：`pc/desktop.py` 冻结 EXE 改用**任务计划程序**登录任务 `BOX3Console`（`_logon_task_xml()` → `schtasks /Create /XML`）：当前用户、`LogonTrigger` 延迟 5 秒、`InteractiveToken`、`RunLevel=HighestAvailable`、`ExecutionTimeLimit=PT0S`（不限时）、允许电池启动、失败 1 分钟后重试 3 次、`MultipleInstancesPolicy=IgnoreNew`，执行 `"C:\Users\Administrator\Desktop\BOX3Console.exe" --tray --no-browser --silent`；`autostart_get()` 校验任务存在且指向当前 EXE / 含 `--silent` / `HighestAvailable` / `PT0S`，`autostart_set()` 创建/删除任务并清理旧 Run 值；新增 `autostart_migrate()`，`main()` 启动时自动把旧版 HKCU Run 项迁移为计划任务；源码模式（pythonw）仍用 HKCU Run。`APP_VERSION` → **1.7.2**。已重建 `dist/BOX3Console.exe`（129,869,936 B）并覆盖桌面副本。
+- 验证：提权 Python 单测 `autostart_get/set(False)/set(True)/migrate` 通过（旧 Run 值已删除，任务 XML 含 `PT0S`/`PT5S`/`HighestAvailable`）；停止旧控制台后 `schtasks /Run /TN BOX3Console` 冷启动成功：`/api/state` `version=1.7.2 fw=1.5.23 connected=True`、进程 3 个（onefile 引导/主进程/助手）、日志 `系统托盘已启动`、`LHM 传感器助手已启动`、链路已连接；`/api/app` 显示 `tray=true, autostart.enabled=true, method=task, task=true, legacy_run=false`；`/api/autostart` 关→开循环正常，最终保持开启。
+
 ## 5. 遗留 / 下一步（按优先级）
 
 ### 5.1 ~~彻底脱离 AIDA64~~（v1.6.0 已完成，见 4.5）

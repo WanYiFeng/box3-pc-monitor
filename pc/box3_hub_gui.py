@@ -117,7 +117,7 @@ GUI_DIR = os.path.join(HERE, "gui")
 DIST_DIR = os.path.join(GUI_DIR, "dist")
 UPLOAD_DIR = os.path.join(CACHE_DIR, "uploads")
 PREVIEW_PNG = os.path.join(CACHE_DIR, "preview.png")
-APP_VERSION = "1.7.1"
+APP_VERSION = "1.7.2"
 SCREEN_CONFIG = os.path.join(DATA_DIR, "screen_schedule.json")
 TAB_LAYOUT_FILE = os.path.join(DATA_DIR, "tab_layout.json")   # 侧边栏页签编排（顺序 / 显示）
 CONSOLE_LOG = os.path.join(DATA_DIR, "console.log")   # 运行日志落盘，便于回溯偶发断链
@@ -2511,6 +2511,11 @@ def main():
         UPDATER.start()
     ulog("BOX3 控制台服务已启动: %s (v%s%s)" %
          (url, APP_VERSION, ", EXE" if IS_FROZEN else ""))
+    if desktop is not None:
+        try:
+            desktop.autostart_migrate()
+        except Exception as e:
+            ulog("检查开机自启迁移失败: %s" % e, "warn")
 
     want_tray = args.tray or (not args.no_tray and desktop is not None and desktop.tray_available())
     if want_tray and desktop is not None:

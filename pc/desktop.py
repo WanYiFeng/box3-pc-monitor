@@ -62,11 +62,19 @@ def _log(msg):
 
 
 # --------------------------------------------------------------------------
-# autostart (HKCU\Software\Microsoft\Windows\CurrentVersion\Run)
+# autostart
+#
+# Frozen EXE requests administrator rights (needed by the PawnIO sensor
+# helper).  Windows Explorer cannot auto-elevate an HKCU Run-key entry at
+# logon, so a Run key pointing at the frozen EXE silently does nothing.
+# For the frozen EXE we therefore register a Task Scheduler logon task with
+# RunLevel=HighestAvailable instead (launches elevated without UAC prompt).
+# Source mode (pythonw) keeps using the HKCU Run key.
 # --------------------------------------------------------------------------
-def autostart_get():
-    if not IS_WIN:
-        return {"enabled": False, "command": "", "available": False}
+TASK_NAME = "BOX3Console"
+
+
+def _run_value():
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
@@ -74,9 +82,148 @@ def autostart_get():
                 val, _ = winreg.QueryValueEx(k, RUN_NAME)
             except FileNotFoundError:
                 val = ""
+        return val or ""
+    except Exception:
+        return ""
+
+
+def _delete_run_value():
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+            try:
+                winreg.DeleteValue(k, RUN_NAME)
+            except FileNotFoundError:
+                pass
+        return True
+    except Exception:
+        return False
+
+
+def _schtasks(args, timeout=20):
+    import subprocess
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        p = subprocess.run(["schtasks.exe"] + list(args), capture_output=True,
+                           timeout=timeout, creationflags=flags)
+        out = (p.stdout or b"").decode("mbcs", "replace") + (p.stderr or b"").decode("mbcs", "replace")
+        return p.returncode, out.strip()
+    except Exception as e:
+        return -1, str(e)
+
+
+def _task_xml():
+    rc, out = _schtasks(["/Query", "/TN", TASK_NAME, "/XML"])
+    return out if rc == 0 else ""
+
+
+def _task_valid():
+    """Task exists, points at this EXE and has the settings we need."""
+    xml = _task_xml()
+    if not xml:
+        return False
+    low = xml.lower()
+    return (os.path.normcase(_exe_path) in low and "--silent" in low
+            and "highestavailable" in low and "pt0s" in low)
+
+
+def _uses_task():
+    return IS_WIN and IS_FROZEN
+
+
+def _logon_task_xml(exe):
+    user = "%s\\%s" % (os.environ.get("USERDOMAIN", ""), os.environ.get("USERNAME", ""))
+    exe_xml = exe.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return """<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>BOX3 桌面助手开机自启（登录后静默驻留托盘，最高权限）</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>%s</UserId>
+      <Delay>PT5S</Delay>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>%s</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+    <RestartOnFailure>
+      <Interval>PT1M</Interval>
+      <Count>3</Count>
+    </RestartOnFailure>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>"%s"</Command>
+      <Arguments>--tray --no-browser --silent</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+""" % (user, user, exe_xml)
+
+
+def _create_logon_task():
+    import tempfile
+    xml = _logon_task_xml(_exe_path)
+    fd, path = tempfile.mkstemp(prefix="box3_task_", suffix=".xml")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-16") as f:
+            f.write(xml)
+        rc, out = _schtasks(["/Create", "/TN", TASK_NAME, "/XML", path, "/F"])
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    if rc != 0:
+        raise RuntimeError("创建开机自启计划任务失败: %s" % (out or ("exit %d" % rc)))
+    return out
+
+
+def _delete_logon_task():
+    rc, _ = _schtasks(["/Delete", "/TN", TASK_NAME, "/F"])
+    return rc == 0
+
+
+def autostart_get():
+    if not IS_WIN:
+        return {"enabled": False, "command": "", "available": False}
+    try:
+        val = _run_value()
+        if _uses_task():
+            exists = bool(_task_xml())
+            valid = _task_valid()
+            return {"enabled": valid, "command": app_command(),
+                    "available": True, "expected": app_command(),
+                    "frozen": IS_FROZEN, "method": "task",
+                    "task": exists, "legacy_run": bool(val)}
         return {"enabled": bool(val), "command": val,
                 "available": True, "expected": app_command(),
-                "frozen": IS_FROZEN}
+                "frozen": IS_FROZEN, "method": "run"}
     except Exception as e:
         return {"enabled": False, "command": "", "available": False,
                 "error": str(e), "frozen": IS_FROZEN}
@@ -85,6 +232,16 @@ def autostart_get():
 def autostart_set(enabled):
     if not IS_WIN:
         raise RuntimeError("开机自启仅支持 Windows")
+    if _uses_task():
+        if enabled:
+            _create_logon_task()
+            _delete_run_value()
+            _log("已开启开机自启（计划任务·最高权限）: %s" % app_command())
+        else:
+            _delete_logon_task()
+            _delete_run_value()
+            _log("已关闭开机自启")
+        return autostart_get()
     import winreg
     with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
         if enabled:
@@ -98,6 +255,23 @@ def autostart_set(enabled):
                 pass
             _log("已关闭开机自启")
     return autostart_get()
+
+
+def autostart_migrate():
+    """Upgrade the legacy HKCU Run entry (ineffective for the elevated EXE) to the logon task."""
+    if not (_uses_task() and _run_value()):
+        return False
+    if _task_valid():
+        _delete_run_value()
+        return False
+    try:
+        _create_logon_task()
+        _delete_run_value()
+        _log("旧版开机自启（注册表 Run）已升级为计划任务（最高权限）")
+        return True
+    except Exception as e:
+        _log("迁移开机自启到计划任务失败: %s" % e)
+        return False
 
 
 # --------------------------------------------------------------------------

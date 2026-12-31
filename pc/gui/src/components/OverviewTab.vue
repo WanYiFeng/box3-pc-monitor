@@ -126,6 +126,8 @@ const autostartOn = computed(() => !!autostart.value.enabled)
 const autostartAvailable = computed(() => !!autostart.value.available)
 const trayOn = computed(() => !!appInfo.value.tray)
 const monitorOnly = computed(() => !!snap.value?.capabilities?.monitor_only)
+const headless = computed(() => !!snap.value?.capabilities?.headless)
+const needsLinger = computed(() => monitorOnly.value && headless.value && autostartOn.value && !autostart.value.linger)
 
 async function refreshAppInfo() {
   try { state.appInfo = await actions.appInfo() } catch (e) { /* backend offline / old */ }
@@ -141,7 +143,9 @@ async function toggleAutostart(e) {
   try {
     await actions.setAutostart(next)
     await refreshAppInfo()
-    toast(next ? (monitorOnly.value ? '已开启开机自启（登录 Ubuntu 后自动启动后台监控）' : '已开启开机自启（登录后静默驻留托盘）') : '已关闭开机自启', 'ok')
+    toast(next ? (monitorOnly.value
+      ? (headless.value ? '已开启开机自启（systemd 用户服务，无桌面也可运行）' : '已开启开机自启（登录 Ubuntu 后自动启动后台监控）')
+      : '已开启开机自启（登录后静默驻留托盘）') : '已关闭开机自启', 'ok')
   } catch (err) {
     e.target.checked = autostartOn.value
     toast(err.message || '设置失败', 'error')
@@ -270,18 +274,23 @@ onMounted(() => { refreshAppInfo() })
           <div class="card-head">
             <div>
               <div class="card-title">开机自启</div>
-              <div class="card-sub">{{ monitorOnly ? '登录 Ubuntu 桌面后自动启动后台监控服务' : '登录 Windows 后静默驻留系统托盘，不弹窗' }}</div>
+              <div class="card-sub">{{ monitorOnly ? (headless ? 'systemd 用户服务开机自启（无桌面服务器同样可用）' : '登录 Ubuntu 桌面后自动启动后台监控服务') : '登录 Windows 后静默驻留系统托盘，不弹窗' }}</div>
             </div>
             <div class="spacer"></div>
-            <span class="chip" :class="autostartOn ? 'green' : (autostartAvailable ? '' : 'amber')">
-              {{ !autostartAvailable ? '当前平台不支持' : (autostartOn ? '自启已开启' : '自启已关闭') }}
+            <span class="chip" :class="autostartOn ? (needsLinger ? 'amber' : 'green') : (autostartAvailable ? '' : 'amber')">
+              {{ !autostartAvailable ? '当前平台不支持' : (autostartOn ? (needsLinger ? '自启已开启 · 需 linger' : '自启已开启') : '自启已关闭') }}
             </span>
           </div>
 
           <div class="autostart-row">
             <div class="autostart-text">
               <div class="autostart-title">开机自动启动</div>
-              <div v-if="monitorOnly" class="autostart-sub">
+              <div v-if="monitorOnly && headless" class="autostart-sub">
+                写入 systemd 用户服务（<code>~/.config/systemd/user/box3-console.service</code>），
+                无桌面服务器可通过浏览器 / SSH 隧道访问 <code>http://127.0.0.1:8765</code>；
+                开机未登录也自启需执行一次 <code>sudo loginctl enable-linger $USER</code>。
+              </div>
+              <div v-else-if="monitorOnly" class="autostart-sub">
                 写入当前用户的 XDG 启动项（<code>~/.config/autostart/box3-console.desktop</code>），
                 登录 Ubuntu 桌面后以 <code>--no-browser --silent</code> 在后台启动监控服务；
                 控制台通过浏览器访问 <code>http://127.0.0.1:8765</code>，关闭即删除该启动项。

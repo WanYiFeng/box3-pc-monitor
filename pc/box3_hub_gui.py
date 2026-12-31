@@ -135,7 +135,7 @@ GUI_DIR = os.path.join(HERE, "gui")
 DIST_DIR = os.path.join(GUI_DIR, "dist")
 UPLOAD_DIR = os.path.join(CACHE_DIR, "uploads")
 PREVIEW_PNG = os.path.join(CACHE_DIR, "preview.png")
-APP_VERSION = "1.7.4"
+APP_VERSION = "1.7.5"
 SCREEN_CONFIG = os.path.join(DATA_DIR, "screen_schedule.json")
 TAB_LAYOUT_FILE = os.path.join(DATA_DIR, "tab_layout.json")   # 侧边栏页签编排（顺序 / 显示）
 CONSOLE_LOG = os.path.join(DATA_DIR, "console.log")   # 运行日志落盘，便于回溯偶发断链
@@ -2223,12 +2223,12 @@ def shutdown_server():
 # --------------------------------------------------------------------------
 # entrypoint
 # --------------------------------------------------------------------------
-def _pick_port(preferred):
+def _pick_port(preferred, host="127.0.0.1"):
     for p in range(preferred, preferred + 30):
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            s.bind(("127.0.0.1", p))
+            s.bind((host, p))
             return p
         except OSError:
             continue
@@ -2536,6 +2536,8 @@ def main():
     pm._utf8_console()
     ap = argparse.ArgumentParser(description="BOX3 桌面助手 · 跨平台控制台")
     ap.add_argument("--port", type=int, default=8765, help="HTTP 服务端口，默认 8765")
+    ap.add_argument("--host", default=os.environ.get("BOX3_HOST", "127.0.0.1"),
+                    help="HTTP 监听地址，默认 127.0.0.1；无桌面远程访问可设 0.0.0.0（注意控制台无登录鉴权，仅限可信局域网或配合防火墙）")
     ap.add_argument("--no-browser", action="store_true", help="只启动服务，不打开窗口")
     ap.add_argument("--dev", action="store_true", help="前端开发模式（跳转到 Vite 5173）")
     ap.add_argument("--tray", action="store_true", help="启用系统托盘图标与菜单")
@@ -2560,7 +2562,7 @@ def main():
                        "BOX3 控制台已在运行（未能联系到现有实例）\n")
         return
 
-    port = _pick_port(args.port)
+    port = _pick_port(args.port, args.host)
     STATE.server_port = port
     Handler.dev_mode = bool(args.dev)
 
@@ -2568,11 +2570,12 @@ def main():
     HUB.start()
     start_sensor_helper()
 
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    httpd = ThreadingHTTPServer((args.host, port), Handler)
     httpd.daemon_threads = True
     SERVER = httpd
     _write_port_file(port)
-    url = "http://127.0.0.1:%d/" % port
+    _browse_host = "127.0.0.1" if args.host in ("0.0.0.0", "::", "") else args.host
+    url = "http://%s:%d/" % (_browse_host, port)
     STATE.server_url = url
     if SCREEN is not None and not pcplat.is_monitor_only():
         SCREEN.start()
@@ -2595,8 +2598,11 @@ def main():
     ulog("BOX3 控制台服务已启动: %s (v%s%s%s)" %
          (url, APP_VERSION, ", EXE" if IS_FROZEN else "",
           ", 监控模式" if pcplat.is_monitor_only() else ""))
-    ulog("运行平台: %s%s" %
-         (pcplat.platform_label(), " · 仅开放设备概览/无线网络/电脑监控" if pcplat.is_monitor_only() else ""))
+    ulog("运行平台: %s%s%s" %
+         (pcplat.platform_label(),
+          " · 仅开放设备概览/无线网络/电脑监控" if pcplat.is_monitor_only() else "",
+          " · 无桌面(headless)，请用浏览器/SSH 隧道访问 %s" % url
+          if pcplat.capabilities().get("headless") else ""))
     if desktop is not None:
         try:
             desktop.autostart_migrate()
@@ -2619,7 +2625,7 @@ def main():
     # Logon launch (Run key / Windows "restart apps" / startup shortcut):
     # stay silent in the tray - never pop the console window.  Clicking the
     # tray icon (or launching the EXE again by hand) still opens the window.
-    silent_start = bool(args.silent or args.no_browser)
+    silent_start = bool(args.silent or args.no_browser or pcplat.capabilities().get("headless"))
     if not silent_start and desktop is not None:
         try:
             if desktop.autostart_get().get("enabled") and _early_logon():

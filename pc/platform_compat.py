@@ -66,6 +66,26 @@ def _os_version():
         return platform.system() or sys.platform
 
 
+def _detect_headless():
+    """Linux 无桌面/服务器环境判断：没有显示服务或没有桌面会话标记即视为 headless.
+
+    可用 BOX3_HEADLESS=1/0 强制覆盖。无桌面时自启改用 systemd 用户服务，
+    控制台仍通过浏览器访问（本机或 SSH 隧道 / --host 局域网监听）。
+    """
+    if not IS_LINUX:
+        return False
+    ov = os.environ.get("BOX3_HEADLESS", "").strip().lower()
+    if ov in ("1", "true", "yes", "on"):
+        return True
+    if ov in ("0", "false", "no", "off"):
+        return False
+    has_display = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+    has_session = bool(os.environ.get("XDG_CURRENT_DESKTOP")
+                       or os.environ.get("DESKTOP_SESSION")
+                       or os.environ.get("GDMSESSION"))
+    return not (has_display and has_session)
+
+
 def _build_capabilities():
     os_name = "windows" if IS_WIN else ("linux" if IS_LINUX else
                                         ("macos" if IS_MAC else sys.platform))
@@ -75,6 +95,7 @@ def _build_capabilities():
             "os_version": _os_version(),
             "platform_label": "Windows",
             "monitor_only": False,
+            "headless": False,
             "tabs": list(ALL_TABS),
             "features": {
                 "monitor": True,
@@ -94,11 +115,13 @@ def _build_capabilities():
             },
         }
     # Linux / macOS: 监控模式（macOS 未专门适配传感器，自动降级）
+    headless = _detect_headless()
     return {
         "os": os_name,
         "os_version": _os_version(),
         "platform_label": "Linux" if IS_LINUX else ("macOS" if IS_MAC else os_name),
         "monitor_only": True,
+        "headless": headless,
         "tabs": list(LINUX_MONITOR_TABS),
         "features": {
             "monitor": True,
@@ -106,7 +129,8 @@ def _build_capabilities():
             "cpu_temp": IS_LINUX,      # hwmon / thermal_zone，读不到则显示 --
             "cpu_power": IS_LINUX,     # RAPL / hwmon power，读不到则显示 --
             "ram_temp": IS_LINUX,      # spd5118 等，读不到则显示 --
-            "autostart": IS_LINUX,     # ~/.config/autostart/box3-console.desktop
+            "autostart": IS_LINUX,     # 桌面 XDG / 无桌面 systemd 用户服务
+            "autostart_method": ("systemd" if headless else "xdg") if IS_LINUX else "none",
             "tray": False,
             "screen_monitor": False,
             "voice": False,

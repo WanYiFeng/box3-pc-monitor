@@ -32,6 +32,7 @@ const snapForTabs = computed(() => state.snapshot?.settings || null)
 // 平台能力（后端按 Windows / Linux 自动切换）：Linux 只开放监控页签
 const caps = computed(() => state.snapshot?.capabilities || null)
 const monitorOnly = computed(() => !!caps.value?.monitor_only)
+const headless = computed(() => !!caps.value?.headless)
 const allowedTabIds = computed(() => {
   const t = caps.value?.tabs
   return Array.isArray(t) && t.length ? new Set(t) : null
@@ -176,7 +177,9 @@ async function toggleAutostart() {
   const r = await run('autostart', () => actions.setAutostart(next))
   if (r) {
     await loadAppInfo()
-    toast(next ? (monitorOnly.value ? '已开启开机自启（登录 Ubuntu 后自动启动后台监控）' : '已开启开机自启（登录后静驻托盘）') : '已关闭开机自启', 'ok')
+    toast(next ? (monitorOnly.value
+      ? (headless.value ? '已开启开机自启（systemd 用户服务，无桌面也可运行）' : '已开启开机自启（登录 Ubuntu 后自动启动后台监控）')
+      : '已开启开机自启（登录后静驻托盘）') : '已关闭开机自启', 'ok')
   }
 }
 
@@ -361,7 +364,7 @@ function switchTab(id) {
 
         <div class="sidebar-foot">
           <template v-if="monitorOnly">
-            <b>Linux 监控模式</b><br />
+            <b>Linux 监控模式{{ headless ? ' · 无桌面' : '' }}</b><br />
             仅开放设备概览 / 无线网络 / 电脑监控<br />
           </template>
           <b>快捷键说明</b><br />

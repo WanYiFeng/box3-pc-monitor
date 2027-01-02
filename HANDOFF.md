@@ -185,6 +185,12 @@ fb56599 build: 重新打包桌面控制台 dist/BOX3Console.exe (v1.6.0, uac_adm
 - 文档：新增 `docs/UBUNTU.md`（功能矩阵、依赖与部署、桌面/无桌面自启、SSH 隧道/`--host`、设备连接、传感器与 RAPL udev 规则、验证、排查、更新卸载）；README 顶部、Ubuntu 章节与版本记录已更新。无桌面开机未登录自启需用户执行一次 `sudo loginctl enable-linger $USER`（写入 unit 时无法也无须自行 sudo）。
 - 验证（Ubuntu 22.04.5 无桌面 VM，Python 3.12，内核 6.6）：`py_compile` 通过；VM 仅有 Xvfb `DISPLAY=:99`、无桌面会话标记 → `capabilities.headless=true`、`autostart_method=systemd`；加 `XDG_CURRENT_DESKTOP=ubuntu:GNOME` → `headless=false / xdg`；`BOX3_HEADLESS=0/1` 覆盖生效；`autostart_set(True/False)` 生成/删除 `~/.config/systemd/user/box3-console.service` 与 `default.target.wants/box3-console.service -> ../box3-console.service`（无 systemd --user 时软链兜底仍报 enabled=true）；`--host 0.0.0.0 --port 8798` 实际启动：`/api/state` `platform=linux, os_version=Ubuntu 22.04.5 LTS, monitor_only=true, headless=true, tabs=['overview','wifi','monitor']`，`/api/app` `version=1.7.5, autostart.method=systemd/available=true/linger=false`，静态页 200、`/api/voice/say` 400、`POST /api/autostart {"enabled":true}` 返回 enabled=true 并写入 unit/软链，日志显示「无桌面(headless)」提示；桌面会话模拟下 XDG `.desktop` 开/关同样通过。Windows 侧 `capabilities.headless=false`、全功能 10 页签、`APP_VERSION=1.7.5` 通过并重建 `dist/BOX3Console.exe`。
 
+### 4.14 修复休眠唤醒后显卡/功耗消失（控制台 v1.7.6，2027-01-02）
+- 现象：用户系统休眠唤醒后设备屏显示 CPU 26%/46°C、CPU 功耗 53 W、内存 44%/36°C 正常，但显卡「未检测到显卡」、显存「未检测到显存」、整机功耗 `-- W`；`/api/state` 遥测缺少 `gpu/gtemp/vram/gpup/pwr`。
+- 排查：`nvidia-smi` 与独立 Python `pynvml` 当前均正常（RTX 4070，约 29 W/44°C），说明硬件和驱动正常；运行中的控制台是 v1.7.3，进程内 NVML 上下文在休眠唤醒后失效，v1.7.3 的 `_try_init` 重试每次直接 `nvmlInit()`（异常被吞）且从未 `nvmlShutdown()`，旧上下文无法清掉导致永久 `ok=False`。
+- 修复（`pc/pcmon.py`）：`GpuReader` 新增 `reset()/on_resume()`，失败/唤醒时先 `nvmlShutdown()` 再重新 `nvmlInit()`，`_try_init` 不再吞掉失败结果；`read()` 异常时 reset 并立即尝试 CLI 回退；`_read_cli()` 通过 `nvidia-smi --query-gpu=name,utilization.gpu,temperature.gpu,memory.used,memory.total,power.draw --format=csv,noheader,nounits` 读取（2 秒节流、CREATE_NO_WINDOW），NVML 持续不可用时仍能显示显卡/显存/功耗，同时每 5 秒继续重试 NVML；`Sampler.sample()` 记录上次采样时间，间隔 >15 秒判定为睡眠/休眠恢复，主动调用 `gpu.on_resume()`。`APP_VERSION=1.7.6`。
+- 验证：单测 `GpuReader` 正常读取、`_read_cli` 直接读取、伪造失效 handle 后自动 reset + CLI 回退、5 秒后重新 init 恢复、`on_resume()` 后恢复，`Sampler` 时间跳变触发 resume hook；重建 `dist/BOX3Console.exe` 并替换桌面副本后通过计划任务重启，`/api/state` 恢复 `gpu/gtemp/vram/gpup/pwr`。
+
 ## 5. 遗留 / 下一步（按优先级）
 
 ### 5.1 ~~彻底脱离 AIDA64~~（v1.6.0 已完成，见 4.5）

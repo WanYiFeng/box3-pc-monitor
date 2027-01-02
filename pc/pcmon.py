@@ -414,9 +414,11 @@ def short_gpu_name(name):
 
 class GpuReader:
     # NVML (and the NVIDIA kernel driver) may not be ready yet when the console
-    # starts right at logon (or while the driver is reloading after a driver /
-    # vBIOS change).  Keep retrying instead of staying permanently "not found".
+    # starts right at logon, or while the driver is reloading after a driver /
+    # vBIOS change, or after sleep/hibernate.  Keep retrying instead of staying
+    # permanently "not found".
     RETRY_S = 5.0
+    CLI_RETRY_S = 2.0
 
     def __init__(self):
         self.ok = False
@@ -424,7 +426,37 @@ class GpuReader:
         self._nvml = None
         self._handle = None
         self._next_retry = 0.0
+        self._cli_next = 0.0
+        self._cli_last = None
         self._try_init()
+
+    def _shutdown_nvml(self, nv=None):
+        nv = nv or self._nvml
+        if nv is None:
+            try:
+                import pynvml as nv
+            except Exception:
+                return
+        try:
+            nv.nvmlShutdown()
+        except Exception:
+            pass
+
+    def reset(self, retry_now=True):
+        """Drop cached NVML state after sleep/hibernate or a driver reset."""
+        self._shutdown_nvml()
+        self.ok = False
+        self._handle = None
+        self._nvml = None
+        self._next_retry = 0.0 if retry_now else time.time() + self.RETRY_S
+        self._cli_next = 0.0
+        self._cli_last = None
+        if retry_now:
+            self._try_init()
+
+    def on_resume(self):
+        # Windows 休眠/睡眠唤醒后 NVML 上下文经常失效：必须 shutdown 后重新 init
+        self.reset(retry_now=True)
 
     def _try_init(self):
         now = time.time()
@@ -433,11 +465,13 @@ class GpuReader:
         self._next_retry = now + self.RETRY_S
         try:
             import pynvml
+            # 休眠恢复后直接 nvmlInit() 可能提示「已初始化」但设备句柄已失效，
+            # 先 nvmlShutdown 清掉旧上下文再重新初始化。
             try:
-                pynvml.nvmlInit()
+                pynvml.nvmlShutdown()
             except Exception:
-                # already initialised (or transient): handle lookup below decides
                 pass
+            pynvml.nvmlInit()
             h = pynvml.nvmlDeviceGetHandleByIndex(0)
             name = pynvml.nvmlDeviceGetName(h)
             if isinstance(name, bytes):
@@ -446,15 +480,79 @@ class GpuReader:
             self._handle = h
             self.name = short_gpu_name(name)
             self.ok = True
+            self._cli_last = None
         except Exception:
+            try:
+                import pynvml
+                pynvml.nvmlShutdown()
+            except Exception:
+                pass
             self.ok = False
             self._nvml = None
             self._handle = None
         return self.ok
 
-    def read(self):
-        if not self.ok and not self._try_init():
+    @staticmethod
+    def _nvidia_smi():
+        for p in (
+            os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
+                         "System32", "nvidia-smi.exe"),
+            os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"),
+                         "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe"),
+        ):
+            if os.path.exists(p):
+                return p
+        return "nvidia-smi"
+
+    def _read_cli(self):
+        """Fallback via nvidia-smi when in-process NVML stays unavailable."""
+        now = time.time()
+        if now < self._cli_next:
+            return self._cli_last
+        self._cli_next = now + self.CLI_RETRY_S
+        try:
+            q = "name,utilization.gpu,temperature.gpu,memory.used,memory.total,power.draw"
+            kw = {}
+            if os.name == "nt":
+                kw["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
+            p = subprocess.run([self._nvidia_smi(), "--query-gpu=" + q,
+                                "--format=csv,noheader,nounits"],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                               text=True, timeout=3, **kw)
+            out = (p.stdout or "").strip()
+            if p.returncode != 0 or not out:
+                self._cli_last = None
+                return None
+            parts = [x.strip() for x in out.splitlines()[0].split(",")]
+            if len(parts) < 6:
+                self._cli_last = None
+                return None
+            name = parts[0]
+            util = int(float(parts[1]))
+            temp = int(float(parts[2]))
+            mu = float(parts[3])       # MiB
+            mt = float(parts[4])
+            try:
+                pwr = float(parts[5])
+                if pwr <= 0 or pwr > 1000:
+                    pwr = None
+            except Exception:
+                pwr = None
+            res = (util, temp, mu * 1048576.0 / GIB, mt * 1048576.0 / GIB, pwr)
+            if name:
+                self.name = short_gpu_name(name)
+            self._cli_last = res
+            return res
+        except Exception:
+            self._cli_last = None
             return None
+
+    def read(self):
+        if not self.ok:
+            if time.time() >= self._next_retry:
+                self._try_init()
+            if not self.ok:
+                return self._read_cli()
         try:
             nv, h = self._nvml, self._handle
             util = nv.nvmlDeviceGetUtilizationRates(h).gpu
@@ -466,11 +564,9 @@ class GpuReader:
                 pwr = None
             return int(util), int(temp), mem.used / GIB, mem.total / GIB, pwr
         except Exception:
-            # GPU/driver reset or vanished: re-discover on the next retry window
-            self.ok = False
-            self._handle = None
-            self._next_retry = time.time() + self.RETRY_S
-            return None
+            # GPU/driver reset or vanished (常见于休眠唤醒): reset NVML, fallback to CLI
+            self.reset(retry_now=False)
+            return self._read_cli()
 
 
 # ---- CPU / memory temperatures + power ----------------------------------------
@@ -811,6 +907,7 @@ class Sampler:
         self.boot_time = psutil.boot_time()
         self._prev_net = None
         self._prev_net_t = None
+        self._last_sample_t = None
         psutil.cpu_percent(interval=None)
         psutil.cpu_percent(percpu=True, interval=None)
         self._net_totals()
@@ -842,6 +939,14 @@ class Sampler:
 
     def sample(self):
         now = time.time()
+        # 睡眠/休眠唤醒后（采样时钟出现大跳变）主动重置 NVML 上下文，
+        # 否则旧进程里的 NVML 可能一直失效导致显卡/功耗永久显示「--」。
+        if self._last_sample_t is not None and now - self._last_sample_t > 15.0:
+            try:
+                self.gpu.on_resume()
+            except Exception:
+                pass
+        self._last_sample_t = now
         cpu = psutil.cpu_percent(interval=None)
         cores = psutil.cpu_percent(percpu=True, interval=None)
 
